@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import pg from 'pg';
+import { emailResetSettings, sendResetEmail } from './password-reset.js';
 
 const { Pool } = pg;
 const scrypt = promisify(scryptCallback);
@@ -58,6 +59,35 @@ async function readBody(request) {
   } catch {
     throw new HttpError(400, 'Dữ liệu JSON không hợp lệ.');
   }
+}
+
+function parseTask(body) {
+  const title = String(body.title || '').trim();
+  const dueDate = String(body.dueDate || '');
+  const cadenceDays = body.cadenceDays === '' || body.cadenceDays == null ? null : Number(body.cadenceDays);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? new Date(dueDate) : null;
+  if (!title || title.length > 160 || !date || !Number.isFinite(date.getTime())
+    || date.toISOString().slice(0, 10) !== dueDate || dueDate.startsWith('0000')
+    || (cadenceDays !== null && (!Number.isInteger(cadenceDays) || cadenceDays < 1 || cadenceDays > 365))) {
+    throw new HttpError(400, 'Nhập tên công việc, ngày hợp lệ và chu kỳ lặp từ 1 đến 365 ngày nếu có.');
+  }
+  return { title, dueDate, cadenceDays };
+}
+
+function parseMeasurements(input) {
+  const ranges = { temperature: [0, 60], ph: [0, 14], ammonia: [0, 1000], nitrite: [0, 1000], nitrate: [0, 1000] };
+  const measurements = {};
+  for (const [key, [min, max]] of Object.entries(ranges)) {
+    const value = input?.[key];
+    if (value === '' || value == null) continue;
+    const number = Number(value);
+    if (!['number', 'string'].includes(typeof value) || !String(value).trim()
+      || !Number.isFinite(number) || number < min || number > max) {
+      throw new HttpError(400, 'Chỉ số đo nước nằm ngoài khoảng cho phép.');
+    }
+    measurements[key] = number;
+  }
+  return measurements;
 }
 
 async function readUpload(request) {
@@ -329,6 +359,10 @@ async function saveShop(inputShop) {
       throw new HttpError(400, 'Trang nguồn cần là liên kết HTTP hoặc HTTPS hợp lệ.');
     }
   }
+  if (shop.categories !== undefined && (!Array.isArray(shop.categories)
+    || shop.categories.some((category) => !['freshwater', 'koi', 'equipment'].includes(category)))) {
+    throw new HttpError(400, 'Chọn nhóm cá hoặc vật tư hợp lệ.');
+  }
   shop.phone = String(shop.phone || '').trim();
   shop.verifiedAt = String(shop.verifiedAt || new Date().toISOString().slice(0, 10));
   shop.isActive = shop.isActive !== false;
@@ -416,6 +450,62 @@ async function route(request, response) {
     );
     if (!result.rowCount) throw new HttpError(404, 'Không tìm thấy cửa hàng.');
     send(response, 200, { shop: { ...result.rows[0].data, isActive: result.rows[0].isActive } });
+    return;
+  }
+
+  if (request.method === 'POST' && pathname === '/api/auth/forgot-password') {
+    enforceRateLimit(request, 'forgot-password', 5, 60 * 60 * 1000);
+    const settings = emailResetSettings();
+    if (!settings) throw new HttpError(503, 'Website hiện chưa bật dịch vụ gửi email đặt lại mật khẩu.');
+    const body = await readBody(request);
+    const email = String(body.email || '').trim().toLocaleLowerCase('vi');
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new HttpError(400, 'Vui lòng nhập email hợp lệ.');
+    }
+    const token = randomBytes(32).toString('hex');
+    // Keep the same public response for all valid email addresses.
+    const reset = await pool.query(
+      `INSERT INTO password_resets (user_id, token_hash, expires_at)
+       SELECT id, $2, NOW() + INTERVAL '30 minutes' FROM users WHERE email = $1 AND role = 'customer'
+       ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+       WHERE password_resets.expires_at <= NOW() + INTERVAL '28 minutes'
+       RETURNING user_id`,
+      [email, hashToken(token)],
+    );
+    if (reset.rowCount) {
+      sendResetEmail(settings, email, token).catch(async () => {
+        console.error('Không gửi được email đặt lại mật khẩu.');
+        await pool.query('DELETE FROM password_resets WHERE token_hash = $1', [hashToken(token)])
+          .catch(() => console.error('Không xóa được yêu cầu đặt lại mật khẩu lỗi.'));
+      });
+    }
+    send(response, 202, { message: 'Nếu email thuộc một tài khoản khách, bạn sẽ nhận được liên kết đặt lại mật khẩu. Hãy kiểm tra cả thư rác.' });
+    return;
+  }
+
+  if (request.method === 'POST' && pathname === '/api/auth/reset-password') {
+    enforceRateLimit(request, 'reset-password', 12, 15 * 60 * 1000);
+    const body = await readBody(request);
+    const token = String(body.token || '');
+    const password = String(body.password || '');
+    if (!/^[a-f0-9]{64}$/.test(token)) throw new HttpError(400, 'Liên kết đặt lại mật khẩu không hợp lệ.');
+    if (password.length < 8 || password.length > 128) {
+      throw new HttpError(400, 'Mật khẩu cần có từ 8 đến 128 ký tự.');
+    }
+    const result = await pool.query(
+      `WITH consumed AS (
+         DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > NOW() RETURNING user_id
+       ), updated AS (
+         UPDATE users SET password_hash = $2 FROM consumed
+          WHERE users.id = consumed.user_id AND users.role = 'customer' RETURNING users.id
+       ), revoked AS (
+         DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM updated)
+       )
+       SELECT id FROM updated`,
+      [hashToken(token), await hashPassword(password)],
+    );
+    if (!result.rowCount) throw new HttpError(400, 'Liên kết đã được dùng hoặc đã hết hạn. Hãy yêu cầu liên kết mới.');
+    send(response, 200, { message: 'Đã đổi mật khẩu. Bạn có thể đăng nhập bằng mật khẩu mới.' }, { 'Set-Cookie': sessionCookieHeader('', 0) });
     return;
   }
 
@@ -531,7 +621,7 @@ async function route(request, response) {
                 'cadenceDays', t.cadence_days, 'completedAt', t.completed_at
               ) ORDER BY t.completed_at NULLS FIRST, t.due_date) FROM care_tasks t WHERE t.aquarium_id = a.id), '[]'::jsonb) AS tasks,
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                'id', l.id, 'title', l.title, 'note', l.note, 'completedAt', l.completed_at
+                'id', l.id, 'title', l.title, 'note', l.note, 'measurements', l.measurements, 'completedAt', l.completed_at
               ) ORDER BY l.completed_at DESC) FROM care_logs l WHERE l.aquarium_id = a.id), '[]'::jsonb) AS logs
          FROM aquariums a WHERE a.user_id = $1 ORDER BY a.created_at DESC`,
       [user.id],
@@ -571,6 +661,25 @@ async function route(request, response) {
     return;
   }
 
+  const editTaskMatch = pathname.match(/^\/api\/aquariums\/(\d+)\/tasks\/(\d+)$/);
+  if (request.method === 'PATCH' && editTaskMatch) {
+    const user = await requireUser(request, 'customer');
+    const [, aquariumId, taskId] = editTaskMatch;
+    const { title, dueDate, cadenceDays } = parseTask(await readBody(request));
+    const result = await pool.query(
+      `UPDATE care_tasks AS task
+          SET title = $1, due_date = $2, cadence_days = $3
+         FROM aquariums AS aquarium
+        WHERE aquarium.id = task.aquarium_id AND aquarium.user_id = $4
+          AND aquarium.id = $5 AND task.id = $6 AND task.completed_at IS NULL
+        RETURNING task.id, task.title, task.due_date AS "dueDate", task.cadence_days AS "cadenceDays"`,
+      [title, dueDate, cadenceDays, user.id, aquariumId, taskId],
+    );
+    if (!result.rowCount) throw new HttpError(404, 'Không tìm thấy công việc đang chờ của bể này.');
+    send(response, 200, { task: result.rows[0] });
+    return;
+  }
+
   const aquariumTasksMatch = pathname.match(/^\/api\/aquariums\/(\d+)\/(tasks|logs)$/);
   if (request.method === 'POST' && aquariumTasksMatch) {
     const user = await requireUser(request, 'customer');
@@ -581,11 +690,7 @@ async function route(request, response) {
     const title = String(body.title || '').trim();
     if (!title || title.length > 160) throw new HttpError(400, 'Tên công việc cần từ 1 đến 160 ký tự.');
     if (aquariumTasksMatch[2] === 'tasks') {
-      const dueDate = String(body.dueDate || '');
-      const cadenceDays = body.cadenceDays === '' || body.cadenceDays == null ? null : Number(body.cadenceDays);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || (cadenceDays !== null && (!Number.isInteger(cadenceDays) || cadenceDays < 1 || cadenceDays > 365))) {
-        throw new HttpError(400, 'Chọn ngày đến hạn hợp lệ; chu kỳ lặp cần từ 1 đến 365 ngày.');
-      }
+      const { title, dueDate, cadenceDays } = parseTask(body);
       const result = await pool.query(
         'INSERT INTO care_tasks (aquarium_id, title, due_date, cadence_days) VALUES ($1, $2, $3, $4) RETURNING id, title, due_date AS "dueDate", cadence_days AS "cadenceDays", completed_at AS "completedAt"',
         [aquariumId, title, dueDate, cadenceDays],
@@ -593,9 +698,10 @@ async function route(request, response) {
       send(response, 201, { task: result.rows[0] });
     } else {
       const note = String(body.note || '').trim().slice(0, 2000);
+      const measurements = parseMeasurements(body.measurements);
       const result = await pool.query(
-        'INSERT INTO care_logs (aquarium_id, user_id, title, note) VALUES ($1, $2, $3, $4) RETURNING id, title, note, completed_at AS "completedAt"',
-        [aquariumId, user.id, title, note],
+        'INSERT INTO care_logs (aquarium_id, user_id, title, note, measurements) VALUES ($1, $2, $3, $4, $5) RETURNING id, title, note, measurements, completed_at AS "completedAt"',
+        [aquariumId, user.id, title, note, JSON.stringify(measurements)],
       );
       send(response, 201, { log: result.rows[0] });
     }
@@ -607,23 +713,27 @@ async function route(request, response) {
     const user = await requireUser(request, 'customer');
     const aquariumId = completeTaskMatch[1];
     const taskId = completeTaskMatch[2];
+    const { dueDate } = await readBody(request);
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const taskResult = await client.query(
-        `SELECT t.id, t.title, t.cadence_days AS "cadenceDays" FROM care_tasks t
+        `SELECT t.id, t.title, t.cadence_days AS "cadenceDays", t.due_date::text AS "dueDate" FROM care_tasks t
           JOIN aquariums a ON a.id = t.aquarium_id
          WHERE t.id = $1 AND t.aquarium_id = $2 AND a.user_id = $3 AND t.completed_at IS NULL FOR UPDATE`,
         [taskId, aquariumId, user.id],
       );
       if (!taskResult.rowCount) throw new HttpError(404, 'Không tìm thấy công việc chưa hoàn tất.');
       const task = taskResult.rows[0];
+      if (dueDate != null && dueDate !== task.dueDate) {
+        throw new HttpError(409, 'Công việc đã thay đổi. Hãy kiểm tra ngày đến hạn mới.');
+      }
       const log = await client.query(
         'INSERT INTO care_logs (aquarium_id, user_id, task_id, title) VALUES ($1, $2, $3, $4) RETURNING id, title, note, completed_at AS "completedAt"',
         [aquariumId, user.id, taskId, task.title],
       );
       const updated = task.cadenceDays
-        ? await client.query('UPDATE care_tasks SET due_date = GREATEST(due_date, CURRENT_DATE) + cadence_days WHERE id = $1 RETURNING id, title, due_date AS "dueDate", cadence_days AS "cadenceDays", completed_at AS "completedAt"', [taskId])
+        ? await client.query('UPDATE care_tasks SET due_date = GREATEST(due_date, (NOW() AT TIME ZONE \'Asia/Ho_Chi_Minh\')::date) + cadence_days WHERE id = $1 RETURNING id, title, due_date AS "dueDate", cadence_days AS "cadenceDays", completed_at AS "completedAt"', [taskId])
         : await client.query('UPDATE care_tasks SET completed_at = NOW() WHERE id = $1 RETURNING id, title, due_date AS "dueDate", cadence_days AS "cadenceDays", completed_at AS "completedAt"', [taskId]);
       await client.query('COMMIT');
       send(response, 200, { task: updated.rows[0], log: log.rows[0] });
@@ -746,6 +856,8 @@ async function start() {
   await pool.query(catalogMigration);
   const workspaceMigration = await readFile(new URL('./db/migrations/007_customer_workspace.sql', import.meta.url), 'utf8');
   await pool.query(workspaceMigration);
+  const workspaceUpgrade = await readFile(new URL('./db/migrations/013_workspace_and_password_reset.sql', import.meta.url), 'utf8');
+  await pool.query(workspaceUpgrade);
   const familyMigration = await readFile(new URL('./db/migrations/008_catalog_family_groups.sql', import.meta.url), 'utf8');
   await pool.query(familyMigration);
   const shopsMigration = await readFile(new URL('./db/migrations/010_shop_directory.sql', import.meta.url), 'utf8');
@@ -839,6 +951,9 @@ async function start() {
     }
     await pool.query('INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING', ['012_repair_more_fish_images']);
   }
+
+  const commonFishReview = await readFile(new URL('./db/migrations/014_review_common_fish.sql', import.meta.url), 'utf8');
+  await pool.query(commonFishReview);
 
   const adminPassword = process.env.ADMIN_PASSWORD || 'aqua-demo';
   const adminHash = await hashPassword(adminPassword);

@@ -1,10 +1,12 @@
+import { normalizeSearch } from '../utils/catalog.js';
+import OptionalVideo from './OptionalVideo.jsx';
 import Button from '@mui/material/Button';
 import FormControl from '@mui/material/FormControl';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
 import { useEffect, useState } from 'react';
-import { shopCities } from '../data/shops.js';
+import { categoriesForShop, shopCategories, shopCities } from '../data/shops.js';
 import ContentReportButton from './ContentReportButton.jsx';
 
 const warningSigns = [
@@ -62,17 +64,22 @@ function HealthSection() {
   );
 }
 
-function ShopSection({ user, shops = [] }) {
-  const [city, setCity] = useState('hcm');
+function ShopSection({ user, shops = [], requestedFish }) {
+  const [category, setCategory] = useState(['koi', 'common-carp-koi'].includes(requestedFish?.id) ? 'koi' : requestedFish ? 'freshwater' : 'all');
+  const [city, setCity] = useState(requestedFish ? 'all' : 'hcm');
   const [shopQuery, setShopQuery] = useState('');
   const [showAllShops, setShowAllShops] = useState(false);
   const selectedCity = shopCities.find((item) => item.id === city);
-  const cityShops = shops.filter((shop) => (city === 'all' || shop.city === city) && `${shop.name} ${shop.address}`.toLocaleLowerCase('vi').includes(shopQuery.trim().toLocaleLowerCase('vi')));
+  const searchTerm = normalizeSearch(shopQuery);
+  const cityShops = shops.filter((shop) =>
+    (city === 'all' || shop.city === city)
+    && (category === 'all' || categoriesForShop(shop).includes(category))
+    && normalizeSearch(`${shop.name} ${shop.address}`).includes(searchTerm));
   const visibleShops = showAllShops ? cityShops : cityShops.slice(0, INITIAL_SHOP_COUNT);
 
   useEffect(() => {
     setShowAllShops(false);
-  }, [city, shopQuery]);
+  }, [city, shopQuery, category]);
 
   return (
     <section className="shop-section" id="shops">
@@ -91,24 +98,19 @@ function ShopSection({ user, shops = [] }) {
             </FormControl>
             <Button aria-label="Xem cửa hàng" onClick={() => document.querySelector('#shop-results')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>↗</Button>
           </div>
+          <label htmlFor="shop-category">Nhóm cá hoặc vật tư</label>
+          <select id="shop-category" className="shop-category" value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option value="all">Tất cả cửa hàng</option>
+            {Object.entries(shopCategories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
           <TextField className="shop-area-search" label="Tên tiệm hoặc quận" size="small" value={shopQuery} onChange={(event) => setShopQuery(event.target.value)} placeholder="Ví dụ: Quận 5" />
         </div>
+        {requestedFish && <p>Đang tìm nơi hỏi mua <strong>{requestedFish.name}</strong>. Danh sách lọc theo nhóm cửa hàng.</p>}
         <small>Địa chỉ, giờ và tồn cá có thể thay đổi. Gọi tiệm trước khi đến. “Ngày kiểm tra” là ngày chúng tôi đối chiếu nguồn, không bảo đảm cửa hàng đang mở.</small>
       </div>
-      <div className="shop-image shop-video-wrap" role="img" aria-label="Cá vàng bơi trong bể cá" >
-        <video
-          className="shop-video"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="metadata"
-          aria-hidden="true"
-          onError={(event) => { event.currentTarget.hidden = true; }}
-        >
-          <source src="https://videos.pexels.com/video-files/34576303/14651866_3840_2160_25fps.mp4" type="video/mp4" />
-        </video>
-        <span className="shop-video-shade" aria-hidden="true" />
+      <div className="shop-image">
+        <OptionalVideo className="shop-video" label="Cá vàng bơi trong bể"
+          source="https://videos.pexels.com/video-files/34576303/14651866_3840_2160_25fps.mp4" />
       </div>
       <div className="shop-results" id="shop-results" aria-live="polite">
         <div className="eyebrow"><span /> {city === 'all' ? 'TOÀN BỘ KHU VỰC CÓ DỮ LIỆU' : selectedCity?.name.toLocaleUpperCase('vi')}</div>
@@ -123,7 +125,9 @@ function ShopSection({ user, shops = [] }) {
                 <div><dt>Đối chiếu nguồn</dt><dd>{shop.verifiedAt}</dd></div>
               </dl>
               <small>{shop.note}</small>
+              {categoriesForShop(shop).length > 0 && <p>{categoriesForShop(shop).map((id) => shopCategories[id]).filter(Boolean).join(' · ')}</p>}
               <div className="shop-card-links">
+                {shop.phone && <a href={`tel:${shop.phone.replaceAll(' ', '')}`}>Gọi hỏi hàng</a>}
                 <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${shop.name} ${shop.address}`)}`} target="_blank" rel="noreferrer">Mở bản đồ ↗</a>
                 <a href={shop.source} target="_blank" rel="noreferrer">{shop.sourceLabel} ↗</a>
               </div>
@@ -161,6 +165,6 @@ function NewsletterSection() {
   );
 }
 
-export default function HealthAndShops({ user, shops }) {
-  return <><HealthSection /><ShopSection user={user} shops={shops} /><NewsletterSection /></>;
+export default function HealthAndShops({ user, shops, requestedFish }) {
+  return <><HealthSection /><ShopSection key={requestedFish?.id || 'directory'} user={user} shops={shops} requestedFish={requestedFish} /><NewsletterSection /></>;
 }

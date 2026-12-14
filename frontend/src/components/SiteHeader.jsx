@@ -14,7 +14,7 @@ const links = [
   ['Tìm cửa hàng', '#shops'],
 ];
 
-export default function SiteHeader({ compact = false, onHome, user, onLogin, onLogout, themeMode, onToggleTheme }) {
+export default function SiteHeader({ compact = false, onHome, onBack, user, onLogin, onLogout, themeMode, onToggleTheme }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   function closeMenu() {
@@ -47,7 +47,7 @@ export default function SiteHeader({ compact = false, onHome, user, onLogin, onL
         {compact ? (
           <div className="header-account-actions">
             <ThemeToggle mode={themeMode} onToggle={onToggleTheme} />
-            <Button className="detail-back" onClick={onHome}>← Về danh mục cá</Button>
+            <Button className="detail-back" onClick={onBack}>← Về danh mục cá</Button>
             {user ? <Button className="account-action" onClick={onLogout}>Đăng xuất</Button> : <Button className="account-action" onClick={onLogin}>Đăng nhập</Button>}
           </div>
         ) : (

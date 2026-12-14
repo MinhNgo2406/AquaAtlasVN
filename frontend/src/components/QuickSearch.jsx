@@ -56,10 +56,10 @@ export default function QuickSearch({ query, group, family, level, tankSize, tem
         <InputLabel id="tank-size-label">Dung tích bể</InputLabel>
         <Select labelId="tank-size-label" label="Dung tích bể" value={tankSize} onChange={(event) => onTankSizeChange(event.target.value)}>
           <MenuItem value="all">Mọi kích thước</MenuItem>
-          <MenuItem value="20">Từ 20L</MenuItem>
-          <MenuItem value="45">Từ 45L</MenuItem>
-          <MenuItem value="80">Từ 80L</MenuItem>
-          <MenuItem value="120">Từ 120L</MenuItem>
+          <MenuItem value="20">Bể 20 L</MenuItem>
+          <MenuItem value="45">Bể 45 L</MenuItem>
+          <MenuItem value="80">Bể 80 L</MenuItem>
+          <MenuItem value="120">Bể 120 L</MenuItem>
         </Select>
       </FormControl>
 

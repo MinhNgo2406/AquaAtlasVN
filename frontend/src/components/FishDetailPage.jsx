@@ -3,14 +3,28 @@ import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import ContentReportButton from './ContentReportButton.jsx';
 
-function Fact({ label, value }) {
-  return <div className="fish-fact"><dt>{label}</dt><dd>{value}</dd></div>;
+// These links cover the individual facts shown for the reviewed species below.
+const factSourceSlugs = {
+  betta: 'siamese-fighting-fish-bettas',
+  guppy: 'guppies-and-mollies',
+  molly: 'guppies-and-mollies',
+  neon: 'tetras-and-pencilfish',
+  angelfish: 'american-cichlids',
+};
+
+function Fact({ label, value, source }) {
+  return <div className="fish-fact">
+    <dt>{label}</dt>
+    <dd>{value}{source && <> · <a href={source} target="_blank" rel="noreferrer" aria-label={`OATA: ${label}`}>OATA ↗</a></>}</dd>
+  </div>;
 }
 
-export default function FishDetailPage({ fish, onBack, user }) {
+export default function FishDetailPage({ fish, onBack, onFindShops, user }) {
   const hasMotionMedia = Boolean(fish.video || fish.animatedImage);
-  const [isAnimated, setIsAnimated] = useState(hasMotionMedia);
-  useEffect(() => setIsAnimated(hasMotionMedia), [fish.id]);
+  const [isAnimated, setIsAnimated] = useState(false);
+  useEffect(() => setIsAnimated(false), [fish.id]);
+  const slug = factSourceSlugs[fish.id];
+  const careSource = slug && fish.sources?.find(({ url }) => url.includes(`how-to-look-after-${slug}`))?.url;
 
   return (
     <section className="fish-detail">
@@ -18,7 +32,7 @@ export default function FishDetailPage({ fish, onBack, user }) {
 
       <div className="detail-hero">
         <div className="detail-media">
-          <img className="detail-poster" src={isAnimated && !fish.video && fish.animatedImage ? fish.animatedImage : fish.image} alt={fish.name} onError={(event) => { event.currentTarget.src = '/images/fish-placeholder.svg'; }} />
+          <img className="detail-poster" src={isAnimated && !fish.video && fish.animatedImage ? fish.animatedImage : fish.image} alt={fish.name} onError={(event) => { if (!event.currentTarget.src.endsWith('/images/fish-placeholder.svg')) event.currentTarget.src = '/images/fish-placeholder.svg'; }} />
           {fish.video && isAnimated && <video
             className="detail-video"
             autoPlay
@@ -59,12 +73,15 @@ export default function FishDetailPage({ fish, onBack, user }) {
         </div>
       </div>
 
+      <div className="detail-shop-action">
+        <Button className="admin-secondary" onClick={() => onFindShops(fish)}>Tìm cửa hàng để hỏi mua {fish.name}</Button>
+      </div>
       <div className="detail-content">
         <section className="detail-panel">
           <div className="eyebrow"><span /> ĐIỀU KIỆN CƠ BẢN</div>
           <h2>Môi trường sống</h2>
           <dl className="fish-facts">
-            <Fact label="Kích thước bể" value={fish.tank} />
+            <Fact label="Kích thước bể" value={fish.tank} source={careSource} />
             <Fact label="Nhiệt độ tham khảo" value={fish.temperature} />
             <Fact label="pH tham khảo" value={fish.ph} />
             <Fact label="Kích thước / đặc điểm" value={fish.summary} />
@@ -75,7 +92,7 @@ export default function FishDetailPage({ fish, onBack, user }) {
           <div className="eyebrow"><span /> CHĂM SÓC HẰNG NGÀY</div>
           <h2>Điều cá cần</h2>
           <dl className="fish-facts">
-            <Fact label="Nuôi theo nhóm" value={fish.groupSize} />
+            <Fact label="Nuôi theo nhóm" value={fish.groupSize} source={careSource} />
             <Fact label="Thức ăn" value={fish.food} />
             <Fact label="Sống chung" value={fish.compatibility} />
           </dl>

@@ -31,6 +31,9 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:?Set ADMIN_USERNAME in .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       COOKIE_SECURE: "true"
+      APP_ORIGIN: https://${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in .env}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESET_EMAIL_FROM: ${RESET_EMAIL_FROM:-}
     depends_on:
       database:
         condition: service_healthy
@@ -48,7 +51,7 @@ services:
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    networks: [database]
+    networks: [database, email-egress]
 
   frontend:
     build:
@@ -83,6 +86,7 @@ networks:
   database:
     internal: true
   edge:
+  email-egress:
 
 volumes:
   aqua_atlas_prod_data:

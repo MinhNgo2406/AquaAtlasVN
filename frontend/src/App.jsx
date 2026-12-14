@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { apiRequest } from './api.js';
 import CareSection from './components/CareSection.jsx';
 import CustomerWorkspace from './components/CustomerWorkspace.jsx';
@@ -12,6 +12,8 @@ import RevealOnScroll from './components/RevealOnScroll.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
 import SiteHeader from './components/SiteHeader.jsx';
 import SpeciesSection from './components/SpeciesSection.jsx';
+import TankFinder from './components/TankFinder.jsx';
+import { fitsTank, matchesFish, suggestFish } from './utils/catalog.js';
 import fishList from './data/fish.js';
 import shopList from './data/shops.js';
 
@@ -20,6 +22,7 @@ export default function App() {
     try { return localStorage.getItem('aqua-atlas-theme') || 'light'; } catch { return 'light'; }
   });
   const [fish, setFish] = useState(loadFish);
+  const [requestedFish, setRequestedFish] = useState(null);
   const [shops, setShops] = useState(shopList);
   const [apiReady, setApiReady] = useState(false);
   const [query, setQuery] = useState('');
@@ -29,6 +32,8 @@ export default function App() {
   const [tankSize, setTankSize] = useState('all');
   const [temperament, setTemperament] = useState('all');
   const [compatibility, setCompatibility] = useState('all');
+  const [showAllFish, setShowAllFish] = useState(false);
+  const returnPosition = useRef(null);
   const [compareIds, setCompareIds] = useState([]);
   const [activeFishId, setActiveFishId] = useState(() => new URLSearchParams(window.location.search).get('fish'));
   const [isAdminPage, setIsAdminPage] = useState(() => new URLSearchParams(window.location.search).get('admin') === '1');
@@ -125,6 +130,10 @@ export default function App() {
 
   useEffect(() => {
     function syncFishFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      if (!params.has('fish') && !params.has('auth') && !params.has('admin') && window.location.hash !== '#shops' && returnPosition.current) {
+        restoreCatalogPosition();
+      }
       setActiveFishId(new URLSearchParams(window.location.search).get('fish'));
       setIsAdminPage(new URLSearchParams(window.location.search).get('admin') === '1');
       setIsAuthPage(new URLSearchParams(window.location.search).get('auth') === '1');
@@ -144,26 +153,76 @@ export default function App() {
       : 'AquaAtlas Vietnam — Cẩm nang cá cảnh';
   }, [activeFish, isAdminPage, isAuthPage, user]);
 
-  const normalizedQuery = normalize(query);
   const visibleFish = fish.filter((item) => {
-    const matchesName = !normalizedQuery || normalize(`${item.name} ${item.scientificName}`).includes(normalizedQuery);
+    const matchesName = matchesFish(item, query);
     const matchesGroup = group === 'all' || item.group === group;
     const matchesFamily = family === 'all' || item.family === family;
     const matchesLevel = level === 'all' || item.level === level;
-    const matchesTank = tankSize === 'all' || Number(item.minTankLiters) <= Number(tankSize);
+    const matchesTank = tankSize === 'all' || fitsTank(item, Number(tankSize));
     const matchesTemperament = temperament === 'all' || item.temperament === temperament;
     const matchesCompatibility = compatibility === 'all' || item.compatibilityGroup === compatibility;
     const matchesFavorite = !showFavorites || favorites.includes(item.id);
     return matchesName && matchesGroup && matchesFamily && matchesLevel && matchesTank && matchesTemperament && matchesCompatibility && matchesFavorite;
   });
 
+  function clearSession() {
+    setUser(null);
+    setFavorites([]);
+    setShowFavorites(false);
+  }
+
+  function clearFilters() {
+    setQuery('');
+    setShowFavorites(false);
+    [setGroup, setFamily, setLevel, setTankSize, setTemperament, setCompatibility]
+      .forEach((setFilter) => setFilter('all'));
+  }
+
+  function restoreCatalogPosition() {
+    const position = returnPosition.current;
+    returnPosition.current = null;
+    requestAnimationFrame(() => {
+      const card = position && document.getElementById(position.elementId);
+      if (card) {
+        card.scrollIntoView({ block: 'center' });
+        card.focus({ preventScroll: true });
+      } else if (position) {
+        window.scrollTo(0, position.scrollY);
+      } else {
+        document.getElementById('species')?.scrollIntoView();
+      }
+    });
+  }
+
+  function backToCatalog() {
+    if (returnPosition.current) {
+      window.history.back();
+      return;
+    }
+    window.history.replaceState({}, '', `${window.location.pathname}#species`);
+    setActiveFishId(null);
+    restoreCatalogPosition();
+  }
+
   function openFish(fish) {
+    returnPosition.current = {
+      scrollY: window.scrollY,
+      elementId: document.activeElement?.id || `fish-card-${fish.id}`,
+    };
     window.history.pushState({}, '', `?fish=${encodeURIComponent(fish.id)}`);
     setActiveFishId(fish.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function findFishShops(item) {
+    setRequestedFish(item);
+    window.history.pushState({}, '', `${window.location.pathname}#shops`);
+    setActiveFishId(null);
+    requestAnimationFrame(() => document.getElementById('shops')?.scrollIntoView());
+  }
+
   function goHome() {
+    returnPosition.current = null;
     window.history.pushState({}, '', window.location.pathname);
     setActiveFishId(null);
     setIsAdminPage(false);
@@ -281,7 +340,7 @@ export default function App() {
   if (isAuthPage || (isAdminPage && user?.role !== 'admin')) {
     return (
       <Suspense fallback={<div className="app-loading" role="status">Đang tải trang đăng nhập…</div>}>
-        <AuthPage themeMode={themeMode} onToggleTheme={toggleTheme} onSuccess={finishLogin} onExit={goHome} />
+        <AuthPage themeMode={themeMode} onToggleTheme={toggleTheme} onSuccess={finishLogin} onPasswordReset={clearSession} onExit={goHome} />
       </Suspense>
     );
   }
@@ -308,12 +367,13 @@ export default function App() {
 
   return (
     <>
-      <SiteHeader compact={Boolean(activeFish)} themeMode={themeMode} onToggleTheme={toggleTheme} onHome={goHome} user={user} onLogin={showLogin} onLogout={logout} />
+      <SiteHeader compact={Boolean(activeFish)} themeMode={themeMode} onToggleTheme={toggleTheme} onHome={goHome} onBack={backToCatalog} user={user} onLogin={showLogin} onLogout={logout} />
       {activeFish ? (
-        <main><FishDetailPage fish={activeFish} onBack={goHome} user={user} /></main>
+        <main><FishDetailPage fish={activeFish} onBack={backToCatalog} onFindShops={findFishShops} user={user} /></main>
       ) : (
         <main>
           <HeroSection />
+          <TankFinder fish={fish} onSelectFish={openFish} />
           <QuickSearch
             query={query}
             group={group}
@@ -322,7 +382,7 @@ export default function App() {
             tankSize={tankSize}
             temperament={temperament}
             compatibility={compatibility}
-            onQueryChange={setQuery}
+            onQueryChange={(value) => { setQuery(value); setShowAllFish(false); }}
             onGroupChange={setGroup}
             onFamilyChange={setFamily}
             onLevelChange={setLevel}
@@ -333,6 +393,11 @@ export default function App() {
           <RevealOnScroll>
           <SpeciesSection
             fish={visibleFish}
+            showAllFish={showAllFish}
+            onToggleShowAll={() => setShowAllFish((current) => !current)}
+            onClearFilters={clearFilters}
+            suggestions={visibleFish.length ? [] : suggestFish(fish, query)}
+            onSuggestion={(name) => { clearFilters(); setQuery(name); }}
             user={user}
             favorites={favorites}
             showFavorites={showFavorites}
@@ -349,7 +414,7 @@ export default function App() {
           </RevealOnScroll>
           <RevealOnScroll><CustomerWorkspace fish={fish} user={user} /></RevealOnScroll>
           <RevealOnScroll><CareSection /></RevealOnScroll>
-          <RevealOnScroll><HealthAndShops user={user} shops={shops} /></RevealOnScroll>
+          <RevealOnScroll><HealthAndShops user={user} shops={shops} requestedFish={requestedFish} /></RevealOnScroll>
         </main>
       )}
       <SiteFooter />
@@ -400,12 +465,4 @@ function loadFavorites(user) {
 
 function favoritesKey(user) {
   return `aqua-atlas-favorites:${user.email}`;
-}
-
-function normalize(value) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .toLocaleLowerCase('vi');
 }

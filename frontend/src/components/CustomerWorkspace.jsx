@@ -1,9 +1,33 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const vietnamDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+const today = () => vietnamDate.format(new Date());
+const newTask = () => ({ title: '', dueDate: today(), cadenceDays: '' });
+const waterFields = [
+  ['temperature', 'Nhiệt độ (°C)', 60],
+  ['ph', 'pH', 14],
+  ['ammonia', 'Ammonia (mg/L)', 1000],
+  ['nitrite', 'Nitrite (mg/L)', 1000],
+  ['nitrate', 'Nitrate (mg/L)', 1000],
+];
+
+function groupTasks(tasks, date) {
+  const groups = { 'Quá hạn': [], 'Hôm nay': [], 'Sắp tới': [] };
+  for (const task of tasks) {
+    if (task.completedAt) continue;
+    const due = String(task.dueDate).slice(0, 10);
+    const group = due < date ? 'Quá hạn' : due === date ? 'Hôm nay' : 'Sắp tới';
+    groups[group].push(task);
+  }
+  return Object.entries(groups);
+}
 
 export default function CustomerWorkspace({ fish, user }) {
+  return user?.role === 'customer' ? <AquariumWorkspace key={user.email} fish={fish} /> : null;
+}
+
+function AquariumWorkspace({ fish }) {
   const [aquariums, setAquariums] = useState([]);
   const [name, setName] = useState('');
   const [volumeLiters, setVolumeLiters] = useState('');
@@ -31,7 +55,7 @@ export default function CustomerWorkspace({ fish, user }) {
 
   function handleTaskSubmit(event, aquariumId) {
     event.preventDefault();
-    addTask(aquariumId);
+    saveTask(aquariumId);
   }
 
   function handleLogSubmit(event, aquariumId) {
@@ -59,26 +83,26 @@ export default function CustomerWorkspace({ fish, user }) {
     }
   }
 
-  async function addTask(aquariumId) {
-    const draft = taskDrafts[aquariumId] || {};
+  async function saveTask(aquariumId) {
+    const { id, ...draft } = taskDrafts[aquariumId] || newTask();
     try {
-      await apiRequest(`/api/aquariums/${aquariumId}/tasks`, {
-        method: 'POST',
+      await apiRequest(`/api/aquariums/${aquariumId}/tasks${id ? `/${id}` : ''}`, {
+        method: id ? 'PATCH' : 'POST',
         body: JSON.stringify(draft),
       }, 'Không kết nối được máy chủ.');
-      setTaskDrafts((current) => ({ ...current, [aquariumId]: { title: '', dueDate: today(), cadenceDays: '' } }));
-      setNotice('Đã thêm lịch chăm sóc.');
+      setTaskDrafts((current) => ({ ...current, [aquariumId]: newTask() }));
+      setNotice(id ? 'Đã cập nhật lịch chăm sóc.' : 'Đã thêm lịch chăm sóc.');
       await refresh();
     } catch (error) {
       setNotice(error.message);
     }
   }
 
-  async function completeTask(aquariumId, taskId) {
+  async function completeTask(aquariumId, task) {
     try {
-      await apiRequest(`/api/aquariums/${aquariumId}/tasks/${taskId}/complete`, {
+      await apiRequest(`/api/aquariums/${aquariumId}/tasks/${task.id}/complete`, {
         method: 'POST',
-        body: '{}',
+        body: JSON.stringify({ dueDate: String(task.dueDate).slice(0, 10) }),
       }, 'Không kết nối được máy chủ.');
       setNotice('Đã ghi nhận công việc hoàn thành.');
       await refresh();
@@ -112,8 +136,6 @@ export default function CustomerWorkspace({ fish, user }) {
       setNotice(error.message);
     }
   }
-
-  if (user?.role !== 'customer') return null;
 
   return (
     <section className="section customer-workspace" id="account-tools">
@@ -158,9 +180,9 @@ export default function CustomerWorkspace({ fish, user }) {
       <div className="workspace-aquariums">
         {aquariums.length === 0 && <p className="empty-state">Bạn chưa lưu bể nào. Tạo hồ sơ để bắt đầu theo dõi lịch chăm sóc.</p>}
         {aquariums.map((aquarium) => {
-      const selectedFish = fish.filter((item) => aquarium.fishIds.includes(item.id));
-      const pendingTasks = aquarium.tasks.filter((task) => !task.completedAt);
-          const taskDraft = taskDrafts[aquarium.id] || { title: '', dueDate: today(), cadenceDays: '' };
+          const selectedFish = fish.filter((item) => aquarium.fishIds.includes(item.id));
+          const taskGroups = groupTasks(aquarium.tasks, today());
+          const taskDraft = taskDrafts[aquarium.id] || newTask();
           const logDraft = logDrafts[aquarium.id] || { title: '', note: '' };
           return (
             <article className="workspace-aquarium" key={aquarium.id}>
@@ -204,24 +226,29 @@ export default function CustomerWorkspace({ fish, user }) {
                     value={taskDraft.cadenceDays}
                     onChange={(event) => updateDraft(setTaskDrafts, aquarium.id, taskDraft, 'cadenceDays', event.target.value)}
                   />
-                  <button className="admin-primary">Thêm</button>
+                  <button className="admin-primary">{taskDraft.id ? 'Lưu thay đổi' : 'Thêm'}</button>
+                  {taskDraft.id && <button type="button" className="admin-secondary" onClick={() => setTaskDrafts((current) => ({ ...current, [aquarium.id]: newTask() }))}>Hủy sửa</button>}
                 </form>
-                <ul className="workspace-list">
-                  {pendingTasks.map((task) => (
-                    <li key={task.id}>
-                      <span>
-                        <strong>{task.title}</strong>
-                        <small>
-                          Hạn {String(task.dueDate).slice(0, 10)}
-                          {task.cadenceDays ? ` · lặp ${task.cadenceDays} ngày` : ''}
-                        </small>
-                      </span>
-                      <button type="button" className="admin-secondary" onClick={() => completeTask(aquarium.id, task.id)}>
-                        Hoàn thành
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                {taskGroups.map(([label, tasks]) => <div className="task-group" key={label}>
+                  <h5>{label} ({tasks.length})</h5>
+                  {tasks.length > 0 && <ul className="workspace-list">
+                    {tasks.map((task) => (
+                      <li key={task.id}>
+                        <span>
+                          <strong>{task.title}</strong>
+                          <small>Hạn {String(task.dueDate).slice(0, 10)}{task.cadenceDays ? ` · lặp ${task.cadenceDays} ngày` : ''}</small>
+                        </span>
+                        <div className="task-actions">
+                          <button type="button" className="admin-secondary" onClick={() => setTaskDrafts((current) => ({
+                            ...current,
+                            [aquarium.id]: { ...task, dueDate: String(task.dueDate).slice(0, 10), cadenceDays: task.cadenceDays ?? '' },
+                          }))}>Sửa</button>
+                          <button type="button" className="admin-secondary" onClick={() => completeTask(aquarium.id, task)}>Hoàn thành</button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>}
+                </div>)}
               </section>
               <section>
                 <h4>Nhật ký chăm sóc</h4>
@@ -239,14 +266,27 @@ export default function CustomerWorkspace({ fish, user }) {
                     value={logDraft.note}
                     onChange={(event) => updateDraft(setLogDrafts, aquarium.id, logDraft, 'note', event.target.value)}
                   />
+                  <fieldset className="task-fields">
+                    <legend>Kết quả đo nước (không bắt buộc)</legend>
+                    {waterFields.map(([id, label, max]) => <label key={id}>
+                      {label}
+                      <input type="number" step="any" min="0" max={max} value={logDraft.measurements?.[id] ?? ''}
+                        onChange={(event) => updateDraft(setLogDrafts, aquarium.id, logDraft, 'measurements', {
+                          ...logDraft.measurements, [id]: event.target.value,
+                        })} />
+                    </label>)}
+                  </fieldset>
                   <button className="admin-primary">Ghi nhật ký</button>
                 </form>
                 <ul className="workspace-list workspace-log-list">
-                  {aquarium.logs.slice(0, 8).map((log) => (
+                  {aquarium.logs.map((log) => (
                     <li key={log.id}>
                       <span>
                         <strong>{log.title}</strong>
-                        <small>{new Date(log.completedAt).toLocaleString('vi-VN')} · {log.note || 'Đã đánh dấu hoàn thành'}</small>
+                        <small>{new Date(log.completedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}{log.note && ` · ${log.note}`}</small>
+                        {waterFields.filter(([id]) => log.measurements?.[id] != null).map(([id, label]) => (
+                          <small key={id}>{label} · {log.measurements[id]}</small>
+                        ))}
                       </span>
                     </li>
                   ))}

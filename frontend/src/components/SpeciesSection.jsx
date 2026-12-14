@@ -4,7 +4,8 @@ import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Favorite from '@mui/icons-material/Favorite';
 import FavoriteBorder from '@mui/icons-material/FavoriteBorder';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { sharedRange } from '../utils/catalog.js';
 
 const INITIAL_FISH_COUNT = 6;
 
@@ -22,7 +23,7 @@ function FishCard({ fish, saved, onSelectFish, onToggleFavorite, canSave, compar
       </div>
       <div className="fish-info">
         <div>
-          <button className="fish-name" type="button" onClick={() => onSelectFish(fish)}>{fish.name}</button>
+          <button id={`fish-card-${fish.id}`} className="fish-name" type="button" onClick={() => onSelectFish(fish)}>{fish.name}</button>
           <p><em>{fish.scientificName}</em> · {fish.description}</p>
         </div>
         <Chip className={`difficulty ${fish.level}`} label={fish.difficulty} size="small" />
@@ -38,9 +39,18 @@ function FishCard({ fish, saved, onSelectFish, onToggleFavorite, canSave, compar
   );
 }
 
-export default function SpeciesSection({ fish, allFish, onSelectFish, user, favorites, onToggleFavorite, showFavorites, onToggleFavoriteView, compareIds, onToggleCompare, onClearCompare }) {
-  const [showAllFish, setShowAllFish] = useState(false);
-  const fishIds = fish.map((item) => item.id).join('|');
+export default function SpeciesSection({ fish, allFish, onSelectFish, user, favorites, onToggleFavorite, showFavorites, onToggleFavoriteView, compareIds, onToggleCompare, onClearCompare,
+  showAllFish, onToggleShowAll, onClearFilters, suggestions, onSuggestion }) {
+  const [compareNotice, setCompareNotice] = useState('');
+
+  function toggleComparison(id) {
+    if (compareIds.length === 3 && !compareIds.includes(id)) {
+      setCompareNotice('Đã đủ 3 loài. Bỏ một loài để thêm loài khác.');
+      return;
+    }
+    setCompareNotice('');
+    onToggleCompare(id);
+  }
   const comparedFish = allFish.filter((item) => compareIds.includes(item.id));
   const visibleFish = showAllFish ? fish : fish.slice(0, INITIAL_FISH_COUNT);
   const compareRows = [
@@ -48,10 +58,6 @@ export default function SpeciesSection({ fish, allFish, onSelectFish, user, favo
     ['Độ khó', 'difficulty'], ['Tính cách', 'temperamentLabel'], ['Nuôi theo nhóm', 'groupSize'], ['Sống chung', 'compatibility'],
   ];
   const temperamentLabels = { peaceful: 'Hiền', active: 'Bơi khỏe', independent: 'Độc lập', 'semi-aggressive': 'Cần chọn bạn bể kỹ' };
-
-  useEffect(() => {
-    setShowAllFish(false);
-  }, [fishIds]);
 
   return (
     <section className="section species-section" id="species">
@@ -63,6 +69,17 @@ export default function SpeciesSection({ fish, allFish, onSelectFish, user, favo
         </div>
       </div>
 
+      {comparedFish.length > 0 && <aside className="comparison-toolbar" aria-label="Loài đang so sánh">
+        <strong>Đã chọn {comparedFish.length}/3</strong>
+        {comparedFish.map((item) => (
+          <button type="button" className="admin-secondary" key={item.id} onClick={() => toggleComparison(item.id)} aria-label={`Bỏ ${item.name} khỏi so sánh`}>
+            {item.name} ×
+          </button>
+        ))}
+        <Button href="#fish-comparison">Xem so sánh</Button>
+        <span role="status">{compareNotice}</span>
+      </aside>}
+
       <div className="species-grid">
         {fish.length ? visibleFish.map((item, index) => (
           <FishCard
@@ -72,18 +89,22 @@ export default function SpeciesSection({ fish, allFish, onSelectFish, user, favo
             saved={favorites.includes(item.id)}
             canSave={user?.role === 'admin' ? 'hidden' : user?.role === 'customer'}
             comparing={compareIds.includes(item.id)}
-            onToggleCompare={onToggleCompare}
+            onToggleCompare={toggleComparison}
             onSelectFish={onSelectFish}
             onToggleFavorite={onToggleFavorite}
           />
-        )) : <p className="empty-state">{showFavorites ? 'Bạn chưa có cá yêu thích nào. Hãy bấm biểu tượng trái tim trên một hồ sơ cá để lưu lại nhé.' : 'Chưa tìm thấy loài cá phù hợp. Hãy thử đổi từ khóa hoặc bộ lọc nhé.'}</p>}
+        )) : <div className="empty-state">
+          <p role="status">{showFavorites ? 'Không có cá yêu thích khớp bộ lọc.' : 'Chưa tìm thấy loài cá phù hợp.'}</p>
+          {suggestions.map((item) => <Button key={item.id} onClick={() => onSuggestion(item.name)}>{item.name}</Button>)}
+          <Button onClick={onClearFilters}>Xóa bộ lọc</Button>
+        </div>}
       </div>
 
       {fish.length > INITIAL_FISH_COUNT && (
         <div className="list-expand-actions">
           <Button
             className="list-expand-button"
-            onClick={() => setShowAllFish((current) => !current)}
+            onClick={onToggleShowAll}
             aria-expanded={showAllFish}
           >
             {showAllFish ? 'Thu gọn danh sách' : `Xem thêm ${fish.length - INITIAL_FISH_COUNT} loài cá`}
@@ -92,11 +113,43 @@ export default function SpeciesSection({ fish, allFish, onSelectFish, user, favo
         </div>
       )}
 
-      <div className="compare-area" aria-live="polite">
-        <div className="compare-heading"><div><strong>So sánh loài cá</strong><small>Chọn tối đa 3 loài để đối chiếu thông số.</small></div>{compareIds.length > 0 && <Button onClick={onClearCompare}>Bỏ chọn</Button>}</div>
-        {comparedFish.length >= 2 ? <div className="compare-table-wrap"><table className="compare-table"><thead><tr><th>Tiêu chí</th>{comparedFish.map((item) => <th key={item.id}>{item.name}<em>{item.scientificName}</em></th>)}</tr></thead><tbody>{compareRows.map(([label, key]) => <tr key={key}><th>{label}</th>{comparedFish.map((item) => <td key={item.id}>{key === 'temperamentLabel' ? temperamentLabels[item.temperament] || 'Chưa cập nhật' : item[key] || 'Chưa cập nhật'}</td>)}</tr>)}</tbody></table></div> : <p className="compare-hint">Đã chọn {comparedFish.length}/3 loài. Chọn ít nhất hai loài trong danh mục để xem bảng.</p>}
-      </div>
-
+      <section className="compare-area" id="fish-comparison" aria-label="So sánh loài cá">
+        <div className="compare-heading">
+          <div><strong>So sánh loài cá</strong><small>Chọn tối đa 3 loài để đối chiếu thông số.</small></div>
+          {compareIds.length > 0 && <Button onClick={() => { setCompareNotice(''); onClearCompare(); }}>Bỏ chọn tất cả</Button>}
+        </div>
+        {comparedFish.length >= 2 ? <>
+          <p className="compare-hint">
+            Nhiệt độ giao nhau: {formatOverlap(comparedFish, 'temperature', ' °C')} ·
+            pH giao nhau: {formatOverlap(comparedFish, 'ph')}
+          </p>
+          <p className="compare-hint">Đọc thêm tính cách, số lượng nuôi theo đàn và kích thước trưởng thành trước khi ghép cá.</p>
+          <div className="compare-table-wrap" tabIndex={0} role="region" aria-label="Bảng so sánh, có thể cuộn ngang">
+            <table className="compare-table">
+              <thead><tr>
+                <th scope="col">Tiêu chí</th>
+                {comparedFish.map((item) => <th scope="col" key={item.id}>{item.name}<em>{item.scientificName}</em></th>)}
+              </tr></thead>
+              <tbody>{compareRows.map(([label, field]) => (
+                <tr key={field}>
+                  <th scope="row">{label}</th>
+                  {comparedFish.map((item) => (
+                    <td key={item.id}>{(field === 'temperamentLabel' ? temperamentLabels[item.temperament] : item[field]) || 'Chưa cập nhật'}</td>
+                  ))}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </> : <p className="compare-hint">Chọn ít nhất hai loài trong danh mục để xem bảng.</p>}
+      </section>
     </section>
   );
+}
+
+function formatOverlap(fish, field, unit = '') {
+  const range = sharedRange(fish, field);
+  if (!range) return 'chưa đủ dữ liệu';
+  const [min, max] = range;
+  if (min > max) return 'không có khoảng chung';
+  return min === max ? `${min}${unit}` : `${min}–${max}${unit}`;
 }

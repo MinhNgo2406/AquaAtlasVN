@@ -1,3 +1,4 @@
+import { categoriesForShop, shopCategories } from '../data/shops.js';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api.js';
 import ThemeToggle from './ThemeToggle.jsx';
@@ -15,7 +16,7 @@ const emptyFish = {
 
 const emptyShop = {
   id: '', name: '', city: 'hcm', address: '', phone: '', hours: '', verifiedAt: new Date().toISOString().slice(0, 10),
-  verification: 'Website cửa hàng', note: '', source: '', sourceLabel: '', isActive: true,
+  verification: 'Website cửa hàng', note: '', source: '', sourceLabel: '', categories: [], isActive: true,
 };
 
 const shopFields = [
@@ -214,6 +215,17 @@ export default function AdminDashboard({ fish, shops, onSaveFish, onDeleteFish, 
             <div className="admin-editor-title"><h2>{shopForm.id ? 'Chỉnh sửa cửa hàng' : 'Thêm cửa hàng'}</h2><button type="button" className="admin-secondary" onClick={() => setShopForm(null)}>Đóng</button></div>
             <div className="admin-form-grid">
               {shopFields.map(([key, label]) => <label key={key}>{label}<input type={key === 'source' ? 'url' : key === 'verifiedAt' ? 'date' : 'text'} value={shopForm[key] ?? ''} onChange={(event) => setShopForm({ ...shopForm, [key]: event.target.value })} required={['name', 'address', 'hours', 'verification', 'note', 'source', 'sourceLabel'].includes(key)} /></label>)}
+              <fieldset>
+                <legend>Nhóm có nguồn xác nhận</legend>
+                {Object.entries(shopCategories).map(([id, label]) => <label key={id}>
+                  <input type="checkbox" checked={shopForm.categories.includes(id)} onChange={(event) => {
+                    const checked = event.target.checked;
+                    setShopForm((current) => ({ ...current, categories: checked
+                      ? [...current.categories, id] : current.categories.filter((category) => category !== id) }));
+                  }} />
+                  {label}
+                </label>)}
+              </fieldset>
               <label>Tỉnh / thành<select value={shopForm.city} onChange={(event) => setShopForm({ ...shopForm, city: event.target.value })}><option value="hcm">TP. Hồ Chí Minh</option><option value="hanoi">Hà Nội</option><option value="haiphong">Hải Phòng</option><option value="cantho">Cần Thơ</option><option value="nhatrang">Nha Trang</option></select></label>
               <label className="admin-shop-active"><input type="checkbox" checked={shopForm.isActive !== false} onChange={(event) => setShopForm({ ...shopForm, isActive: event.target.checked })} /> Hiển thị trên website</label>
             </div>
@@ -222,7 +234,7 @@ export default function AdminDashboard({ fish, shops, onSaveFish, onDeleteFish, 
           <div className="admin-fish-list">
             {adminShops.map((shop) => <article className="admin-fish-row admin-shop-row" key={shop.id}>
               <div className="admin-fish-info"><h2>{shop.name} {!shop.isActive && <span className="admin-shop-hidden">Đang ẩn</span>}</h2><p>{shop.address} · {shop.city} · {shop.phone || 'Chưa có số điện thoại'}</p></div>
-              <div className="admin-row-actions"><button className="admin-secondary" onClick={() => { setNotice(''); setShopForm({ ...emptyShop, ...shop }); }}>Sửa</button><button className="admin-secondary" onClick={() => toggleShop(shop)}>{shop.isActive ? 'Ẩn' : 'Hiển thị'}</button></div>
+              <div className="admin-row-actions"><button className="admin-secondary" onClick={() => { setNotice(''); setShopForm({ ...emptyShop, ...shop, categories: categoriesForShop(shop) }); }}>Sửa</button><button className="admin-secondary" onClick={() => toggleShop(shop)}>{shop.isActive ? 'Ẩn' : 'Hiển thị'}</button></div>
             </article>)}
           </div>
         </section>

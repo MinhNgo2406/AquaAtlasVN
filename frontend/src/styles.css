@@ -1468,8 +1468,6 @@ p {
     animation: none !important;
   }
 
-  .shop-video,
-  .care-video { display: none; }
   .reveal-on-scroll { opacity: 1; transform: none; }
 }
 
@@ -2288,4 +2286,91 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+
+/* Tank finder, starter checklist and catalog actions */
+.task-panel { scroll-margin-top: 12px; }
+.task-panel h2 { font-size: clamp(26px, 4vw, 44px); }
+.task-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  min-width: 0;
+}
+.task-fields label {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 150px;
+  min-width: 0;
+  font-weight: 600;
+}
+.task-fields input,
+.task-fields select,
+.shop-category {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.task-results { padding-left: 20px; }
+.task-results li + li { margin-top: 10px; }
+.task-results span { display: block; }
+.starter-steps { padding-inline-start: 26px; }
+.starter-steps li { margin: 12px 0; padding: 12px 18px; border: 1px solid var(--line); border-radius: 12px; }
+.starter-steps h3, .starter-steps p { margin: 0 0 8px; }
+.starter-steps label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.comparison-toolbar {
+  position: sticky;
+  top: 92px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 16px;
+  padding: 9px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.comparison-toolbar [role="status"]:empty { display: none; }
+.comparison-toolbar .MuiButton-root, .detail-shop-action .MuiButton-root { color: var(--ink); }
+.detail-shop-action { margin: 18px 0; }
+.task-group h5 { margin: 12px 0 4px; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.workspace-list .task-actions { flex-shrink: 0; }
+.workspace-log-form .task-fields { margin: 0; padding: 10px; border: 1px solid var(--line); }
+.workspace-log-form .task-fields label { flex-basis: 115px; }
+.workspace-log-list { max-height: 420px; overflow: auto; }
+.video-toggle {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 3;
+  padding: 8px 12px;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid rgb(255 255 255 / 50%);
+  background: var(--deep);
+  color: white;
+  cursor: pointer;
+}
+.hero .video-toggle { top: 16px; right: 16px; bottom: auto; }
+.compare-table-wrap:focus-visible, .video-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .quick-search { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick-search .search-field { min-width: 0; }
+  .quick-search .search-name, .quick-search .search-intro { grid-column: 1 / -1; }
+  .comparison-toolbar { top: 74px; font-size: 12px; }
+  .compare-table th, .compare-table td { min-width: 112px; padding: 8px; }
+  .compare-table thead th:first-child, .compare-table tbody th { min-width: 84px; }
+  .workspace-list .task-actions { flex-shrink: 1; }
 }

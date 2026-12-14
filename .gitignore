@@ -5,3 +5,5 @@ dist/
 **/node_modules/
 **/dist/
 backups/
+
+/CODE-WALKTHROUGH.html

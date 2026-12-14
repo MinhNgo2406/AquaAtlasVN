@@ -78,3 +78,25 @@ export const shopCities = [
 ];
 
 export default shops;
+
+export const shopCategories = {
+  freshwater: 'Cá nước ngọt',
+  koi: 'Cá Koi',
+  equipment: 'Thiết bị và vật tư',
+};
+
+// Ghi theo mô tả công khai đã lưu trong danh bạ, không đại diện cho tồn kho.
+const directoryCategories = {
+  'thuysinhtim-nghia-do': ['freshwater', 'equipment'],
+  'ht-aquarium': ['equipment'],
+  'trung-tin': ['freshwater'],
+  'sai-gon-aqua': ['equipment'],
+  'viet-aqua': ['equipment'],
+  'thanh-tinh-aqua': ['equipment'],
+  'dang-khoa-can-tho': ['freshwater'],
+  'kamkoi-hai-phong': ['freshwater', 'koi'],
+};
+
+export function categoriesForShop(shop) {
+  return Array.isArray(shop.categories) ? shop.categories : directoryCategories[shop.id] || [];
+}
