@@ -46,6 +46,10 @@ export default function App() {
   const [isAuthPage, setIsAuthPage] = useState(() => new URLSearchParams(window.location.search).get('auth') === '1');
   const [user, setUser] = useState(null);
   const [favorites, setFavorites] = useState([]);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [favoriteNotice, setFavoriteNotice] = useState('');
+  const favoriteRequests = useRef(new Map());
+  const [pendingFavorites, setPendingFavorites] = useState([]);
   const [showFavorites, setShowFavorites] = useState(false);
   const activeFish = fish.find((item) => item.id === activeFishId);
 
@@ -92,20 +96,15 @@ export default function App() {
 
         try {
           const { fishIds } = await apiRequest('/api/favorites');
-          if (active && fishIds.length) {
-            setFavorites(fishIds);
-            return;
-          }
-          const legacyFavorites = loadFavorites(savedUser);
-          if (legacyFavorites.length) {
-            await saveRemoteFavorites(legacyFavorites);
-            if (active) setFavorites(legacyFavorites);
-          }
+          if (!active) return;
+          const migrated = await migrateFavorites(savedUser, fishIds);
+          if (active) setFavorites(migrated);
         } catch {
           if (active) setFavorites(loadFavorites(savedUser));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (active) setSessionLoading(false); });
     return () => { active = false; };
   }, []);
 
@@ -137,12 +136,13 @@ export default function App() {
   useEffect(() => {
     function syncFishFromUrl() {
       const params = new URLSearchParams(window.location.search);
-      if (!fishIdFromUrl() && !params.has('auth') && !params.has('admin') && window.location.hash !== '#shops' && returnPosition.current) {
+      const fishId = fishIdFromUrl();
+      if (!fishId && !params.has('auth') && !params.has('admin') && returnPosition.current) {
         restoreCatalogPosition();
       }
-      setActiveFishId(fishIdFromUrl());
-      setIsAdminPage(new URLSearchParams(window.location.search).get('admin') === '1');
-      setIsAuthPage(new URLSearchParams(window.location.search).get('auth') === '1');
+      setActiveFishId(fishId);
+      setIsAdminPage(params.get('admin') === '1');
+      setIsAuthPage(params.get('auth') === '1');
     }
 
     window.addEventListener('popstate', syncFishFromUrl);
@@ -174,12 +174,16 @@ export default function App() {
   function clearSession() {
     setTankSelection(({ version }) => ({ version: version + 1, tank: null }));
     setUser(null);
+    favoriteRequests.current.clear();
+    setPendingFavorites([]);
+    setFavoriteNotice('');
     setFavorites([]);
     setShowFavorites(false);
   }
 
   function clearFilters() {
     setQuery('');
+    setShowAllFish(false);
     setShowFavorites(false);
     [setGroup, setFamily, setLevel, setTankSize, setTemperament, setCompatibility]
       .forEach((setFilter) => setFilter('all'));
@@ -211,10 +215,10 @@ export default function App() {
     restoreCatalogPosition();
   }
 
-  function openFish(fish) {
+  function openFish(fish, triggerId = `fish-card-${fish.id}`) {
     returnPosition.current = {
       scrollY: window.scrollY,
-      elementId: document.activeElement?.id || `fish-card-${fish.id}`,
+      elementId: triggerId,
     };
     window.history.pushState({}, '', `/fish/${encodeURIComponent(fish.id)}/`);
     setActiveFishId(fish.id);
@@ -251,10 +255,7 @@ export default function App() {
     if (!adminLogin) {
       try {
         nextFavorites = (await apiRequest('/api/favorites')).fishIds;
-        const legacyFavorites = loadFavorites(nextUser);
-        if (!nextFavorites.length && legacyFavorites.length) {
-          nextFavorites = await saveRemoteFavorites(legacyFavorites);
-        }
+        nextFavorites = await migrateFavorites(nextUser, nextFavorites);
       } catch {
         nextFavorites = loadFavorites(nextUser);
       }
@@ -262,7 +263,12 @@ export default function App() {
     const pendingFishId = sessionStorage.getItem('aqua-atlas-pending-favorite');
     if (nextUser.role === 'customer' && pendingFishId && !nextFavorites.includes(pendingFishId)) {
       nextFavorites = [...nextFavorites, pendingFishId];
-      try { await saveRemoteFavorites(nextFavorites); } catch { /* Keep this login usable if favorites are temporarily unavailable. */ }
+      try {
+        await apiRequest(`/api/favorites/${encodeURIComponent(pendingFishId)}`, { method: 'PUT' });
+      } catch {
+        nextFavorites = nextFavorites.filter((id) => id !== pendingFishId);
+        setFavoriteNotice('Chưa lưu được cá yêu thích. Hãy thử lại.');
+      }
     }
     sessionStorage.removeItem('aqua-atlas-pending-favorite');
     setFavorites(nextFavorites);
@@ -286,18 +292,30 @@ export default function App() {
       showLogin();
       return;
     }
-    const nextFavorites = favorites.includes(id)
-      ? favorites.filter((favoriteId) => favoriteId !== id)
-      : [...favorites, id];
+    if (favoriteRequests.current.has(id)) return;
+    const request = apiRequest(`/api/favorites/${encodeURIComponent(id)}`, {
+      method: favorites.includes(id) ? 'DELETE' : 'PUT',
+    });
+    favoriteRequests.current.set(id, request);
+    setPendingFavorites((current) => [...current, id]);
+    setFavoriteNotice('');
+
     try {
-      await saveRemoteFavorites(nextFavorites);
-      setFavorites(nextFavorites);
-    } catch (error) {
-      console.error('Chưa lưu được cá yêu thích:', error);
+      const { saved } = await request;
+      if (favoriteRequests.current.get(id) !== request) return;
+      setFavorites((current) => saved ? [...new Set([...current, id])] : current.filter((item) => item !== id));
+    } catch {
+      if (favoriteRequests.current.get(id) === request) setFavoriteNotice('Chưa lưu được cá yêu thích. Hãy thử lại.');
+    } finally {
+      if (favoriteRequests.current.get(id) === request) {
+        favoriteRequests.current.delete(id);
+        setPendingFavorites((current) => current.filter((item) => item !== id));
+      }
     }
   }
 
   function toggleFavoritesView() {
+    setShowAllFish(false);
     setQuery('');
     setGroup('all');
     setFamily('all');
@@ -373,15 +391,15 @@ export default function App() {
   return (
     <>
       <SiteHeader compact={Boolean(activeFishId)} themeMode={themeMode} onToggleTheme={toggleTheme} onHome={goHome} onBack={backToCatalog} user={user} onLogin={showLogin} onLogout={logout} />
-      {activeFishId ? (
+      {activeFishId && (
         <main>{activeFish ? <FishDetailPage fish={activeFish} onBack={backToCatalog} onFindShops={findFishShops} user={user} /> : (
           <section className="section">
             <h1>{apiReady ? 'Không tìm thấy hồ sơ cá' : 'Đang tải hồ sơ cá…'}</h1>
             {apiReady && <button className="admin-secondary" onClick={backToCatalog}>Về danh mục cá</button>}
           </section>
         )}</main>
-      ) : (
-        <main>
+      )}
+        <main hidden={Boolean(activeFishId)}>
           <HeroSection />
           <TankFinder key={tankSelection.version} fish={fish} onSelectFish={openFish} savedTank={tankSelection.tank} />
           <QuickSearch
@@ -410,6 +428,9 @@ export default function App() {
             onSuggestion={(name) => { clearFilters(); setQuery(name); }}
             user={user}
             favorites={favorites}
+            sessionLoading={sessionLoading}
+            pendingFavorites={pendingFavorites}
+            favoriteNotice={favoriteNotice}
             showFavorites={showFavorites}
             compareIds={compareIds}
             allFish={fish}
@@ -428,8 +449,7 @@ export default function App() {
           <RevealOnScroll><CareSection /></RevealOnScroll>
           <RevealOnScroll><HealthAndShops user={user} shops={shops} requestedFish={requestedFish} /></RevealOnScroll>
         </main>
-      )}
-      <SiteFooter />
+      <SiteFooter onDetail={Boolean(activeFishId)} />
     </>
   );
 }
@@ -463,6 +483,14 @@ async function saveRemoteFavorites(fishIds) {
     body: JSON.stringify({ fishIds }),
   });
   return savedIds;
+}
+
+async function migrateFavorites(user, serverFavorites) {
+  const local = loadFavorites(user);
+  if (!local.length) return serverFavorites;
+  const favorites = serverFavorites.length ? serverFavorites : await saveRemoteFavorites(local);
+  try { localStorage.removeItem(favoritesKey(user)); } catch { /* Storage may be unavailable. */ }
+  return favorites;
 }
 
 function loadFavorites(user) {

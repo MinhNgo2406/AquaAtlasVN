@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import WaterHistory from './WaterHistory.jsx';
 import { apiRequest } from '../api.js';
 
@@ -48,6 +48,20 @@ function AquariumWorkspace({ fish, onUseTank }) {
   const [logDrafts, setLogDrafts] = useState({});
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const activeSubmissions = useRef(new Set());
+  const [pendingSubmissions, setPendingSubmissions] = useState([]);
+
+  async function submitOnce(key, action) {
+    if (activeSubmissions.current.has(key)) return;
+    activeSubmissions.current.add(key);
+    setPendingSubmissions((current) => [...current, key]);
+    try {
+      await action();
+    } finally {
+      activeSubmissions.current.delete(key);
+      setPendingSubmissions((current) => current.filter((item) => item !== key));
+    }
+  }
 
   async function refresh() {
     const data = await apiRequest('/api/aquariums', {}, 'Không kết nối được máy chủ.');
@@ -67,12 +81,12 @@ function AquariumWorkspace({ fish, onUseTank }) {
 
   function handleTaskSubmit(event, aquariumId) {
     event.preventDefault();
-    saveTask(aquariumId);
+    void submitOnce(`task:${aquariumId}`, () => saveTask(aquariumId));
   }
 
   function handleLogSubmit(event, aquariumId) {
     event.preventDefault();
-    addLog(aquariumId);
+    void submitOnce(`log:${aquariumId}`, () => addLog(aquariumId));
   }
 
   async function saveAquarium(event) {
@@ -254,7 +268,7 @@ function AquariumWorkspace({ fish, onUseTank }) {
                     value={taskDraft.cadenceDays}
                     onChange={(event) => updateDraft(setTaskDrafts, aquarium.id, taskDraft, 'cadenceDays', event.target.value)}
                   />
-                  <button className="admin-primary">{taskDraft.id ? 'Lưu thay đổi' : 'Thêm'}</button>
+                  <button className="admin-primary" disabled={pendingSubmissions.includes(`task:${aquarium.id}`)}>{taskDraft.id ? 'Lưu thay đổi' : 'Thêm'}</button>
                   {taskDraft.id && <button type="button" className="admin-secondary" onClick={() => setTaskDrafts((current) => ({ ...current, [aquarium.id]: newTask() }))}>Hủy sửa</button>}
                 </form>
                 {taskGroups.map(([label, tasks]) => <div className="task-group" key={label}>
@@ -304,7 +318,7 @@ function AquariumWorkspace({ fish, onUseTank }) {
                         })} />
                     </label>)}
                   </fieldset>
-                  <button className="admin-primary">Ghi nhật ký</button>
+                  <button className="admin-primary" disabled={pendingSubmissions.includes(`log:${aquarium.id}`)}>Ghi nhật ký</button>
                 </form>
                 <WaterHistory logs={aquarium.logs} fields={waterFields} />
               </section>

@@ -632,6 +632,27 @@ async function route(request, response) {
     return;
   }
 
+  const favoriteMatch = pathname.match(/^\/api\/favorites\/([a-z0-9-]{1,80})$/);
+  if (favoriteMatch && ['PUT', 'DELETE'].includes(request.method)) {
+    const user = await requireUser(request, 'customer');
+    const [, fishId] = favoriteMatch;
+    if (request.method === 'PUT') {
+      try {
+        await pool.query(
+          'INSERT INTO favorites (user_id, fish_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          [user.id, fishId],
+        );
+      } catch (error) {
+        if (error.code === '23503') throw new HttpError(404, 'Không tìm thấy hồ sơ cá.');
+        throw error;
+      }
+    } else {
+      await pool.query('DELETE FROM favorites WHERE user_id = $1 AND fish_id = $2', [user.id, fishId]);
+    }
+    send(response, 200, { saved: request.method === 'PUT' });
+    return;
+  }
+
   if (request.method === 'PUT' && pathname === '/api/favorites') {
     const user = await requireUser(request, 'customer');
     const body = await readBody(request);

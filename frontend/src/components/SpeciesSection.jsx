@@ -9,7 +9,7 @@ import { sharedRange } from '../utils/catalog.js';
 
 const INITIAL_FISH_COUNT = 6;
 
-function FishCard({ fish, saved, onSelectFish, onToggleFavorite, canSave, comparing, onToggleCompare, style }) {
+function FishCard({ fish, saved, onSelectFish, onToggleFavorite, canSave, favoriteDisabled, comparing, onToggleCompare, style }) {
   const [imageSource, setImageSource] = useState(fish.image);
 
   return (
@@ -17,7 +17,7 @@ function FishCard({ fish, saved, onSelectFish, onToggleFavorite, canSave, compar
       <div className="fish-image">
         <img className="fish-card-photo" src={imageSource} alt={fish.name} loading="lazy" onError={() => setImageSource('/images/fish-placeholder.svg')} />
         <span className="card-tag">{fish.category}</span>
-        {canSave !== 'hidden' && <IconButton className={`heart ${saved ? 'saved' : ''}`} aria-label={saved ? `Bỏ lưu ${fish.name}` : canSave ? `Lưu ${fish.name}` : `Đăng nhập để lưu ${fish.name}`} aria-pressed={saved} onClick={() => onToggleFavorite(fish.id)}>
+        {canSave !== 'hidden' && <IconButton className={`heart ${saved ? 'saved' : ''}`} aria-label={saved ? `Bỏ lưu ${fish.name}` : canSave ? `Lưu ${fish.name}` : `Đăng nhập để lưu ${fish.name}`} aria-pressed={saved} disabled={favoriteDisabled} onClick={() => onToggleFavorite(fish.id)}>
           {saved ? <Favorite /> : <FavoriteBorder />}
         </IconButton>}
       </div>
@@ -40,7 +40,7 @@ function FishCard({ fish, saved, onSelectFish, onToggleFavorite, canSave, compar
 }
 
 export default function SpeciesSection({ fish, allFish, onSelectFish, user, favorites, onToggleFavorite, showFavorites, onToggleFavoriteView, compareIds, onToggleCompare, onClearCompare,
-  showAllFish, onToggleShowAll, onClearFilters, suggestions, onSuggestion }) {
+  showAllFish, onToggleShowAll, onClearFilters, suggestions, onSuggestion, sessionLoading, pendingFavorites, favoriteNotice }) {
   const [compareNotice, setCompareNotice] = useState('');
 
   function toggleComparison(id) {
@@ -69,6 +69,8 @@ export default function SpeciesSection({ fish, allFish, onSelectFish, user, favo
         </div>
       </div>
 
+      {favoriteNotice && <p className="workspace-notice" role="status">{favoriteNotice}</p>}
+
       {comparedFish.length > 0 && <aside className="comparison-toolbar" aria-label="Loài đang so sánh">
         <strong>Đã chọn {comparedFish.length}/3</strong>
         {comparedFish.map((item) => (
@@ -87,6 +89,7 @@ export default function SpeciesSection({ fish, allFish, onSelectFish, user, favo
             key={item.id}
             style={{ '--card-index': Math.min(index, 8) }}
             saved={favorites.includes(item.id)}
+            favoriteDisabled={sessionLoading || pendingFavorites.includes(item.id)}
             canSave={user?.role === 'admin' ? 'hidden' : user?.role === 'customer'}
             comparing={compareIds.includes(item.id)}
             onToggleCompare={toggleComparison}

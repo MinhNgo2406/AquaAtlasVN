@@ -59,7 +59,7 @@ export default function TankFinder({ fish, onSelectFish, savedTank }) {
           <AssessmentList label="Điều kiện khớp" items={assessment.checks} />
           <AssessmentList label="Xung đột" items={assessment.conflicts} />
           <AssessmentList label="Cần kiểm tra thêm" items={assessment.missing} />
-          <button className="admin-secondary" onClick={() => onSelectFish(candidate)}>Mở hồ sơ cá</button>
+          <button id="tank-finder-profile" className="admin-secondary" onClick={() => onSelectFish(candidate, "tank-finder-profile")}>Mở hồ sơ cá</button>
         </> : <>
           <h3>{shortlist.length} hồ sơ để xem xét</h3>
           <ul className="task-results">

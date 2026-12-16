@@ -23,6 +23,19 @@ async function register() {
 
 const cookie = await register();
 const otherCookie = await register();
+await Promise.all(['neon', 'guppy'].map((id) => request(`/api/favorites/${id}`, 200, {
+  method: 'PUT', cookie,
+})));
+const saved = await (await request('/api/favorites', 200, { cookie })).json();
+assert.deepEqual(saved.fishIds.sort(), ['guppy', 'neon']);
+await request('/api/favorites/neon', 200, { method: 'DELETE', cookie: otherCookie });
+const unchanged = await (await request('/api/favorites', 200, { cookie })).json();
+assert.deepEqual(unchanged.fishIds.sort(), ['guppy', 'neon']);
+await request('/api/favorites/neon', 200, { method: 'DELETE', cookie });
+const remaining = await (await request('/api/favorites', 200, { cookie })).json();
+assert.deepEqual(remaining.fishIds, ['guppy']);
+console.log('Đạt kiểm tra lưu đồng thời, bỏ lưu và phân quyền cá yêu thích.');
+
 let path;
 try {
   const created = await request('/api/aquariums', 201, {
