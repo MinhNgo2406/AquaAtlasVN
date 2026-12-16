@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import WaterHistory from './WaterHistory.jsx';
 import { apiRequest } from '../api.js';
 
 const vietnamDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
@@ -10,6 +11,7 @@ const waterFields = [
   ['ammonia', 'Ammonia (mg/L)', 1000],
   ['nitrite', 'Nitrite (mg/L)', 1000],
   ['nitrate', 'Nitrate (mg/L)', 1000],
+  ['waterChangePercent', 'Nước đã thay (%)', 100],
 ];
 
 function groupTasks(tasks, date) {
@@ -23,15 +25,25 @@ function groupTasks(tasks, date) {
   return Object.entries(groups);
 }
 
-export default function CustomerWorkspace({ fish, user }) {
-  return user?.role === 'customer' ? <AquariumWorkspace key={user.email} fish={fish} /> : null;
+export default function CustomerWorkspace({ fish, user, onUseTank }) {
+  return user?.role === 'customer' ? <AquariumWorkspace key={user.email} fish={fish} onUseTank={onUseTank} /> : null;
 }
 
-function AquariumWorkspace({ fish }) {
+function AquariumWorkspace({ fish, onUseTank }) {
   const [aquariums, setAquariums] = useState([]);
   const [name, setName] = useState('');
   const [volumeLiters, setVolumeLiters] = useState('');
   const [fishIds, setFishIds] = useState([]);
+  const [fishCounts, setFishCounts] = useState({});
+  const [editingId, setEditingId] = useState(null);
+
+  function loadAquarium(aquarium) {
+    setEditingId(aquarium?.id ?? null);
+    setName(aquarium?.name ?? '');
+    setVolumeLiters(aquarium?.volumeLiters ?? '');
+    setFishIds(aquarium?.fishIds ?? []);
+    setFishCounts(aquarium?.fishCounts ?? {});
+  }
   const [taskDrafts, setTaskDrafts] = useState({});
   const [logDrafts, setLogDrafts] = useState({});
   const [notice, setNotice] = useState('');
@@ -63,18 +75,16 @@ function AquariumWorkspace({ fish }) {
     addLog(aquariumId);
   }
 
-  async function addAquarium(event) {
+  async function saveAquarium(event) {
     event.preventDefault();
     setBusy(true);
     try {
-      await apiRequest('/api/aquariums', {
-        method: 'POST',
-        body: JSON.stringify({ name, volumeLiters: Number(volumeLiters), fishIds }),
+      await apiRequest(editingId ? `/api/aquariums/${editingId}` : '/api/aquariums', {
+        method: editingId ? 'PATCH' : 'POST',
+        body: JSON.stringify({ name, volumeLiters: Number(volumeLiters), fishIds, fishCounts }),
       }, 'Không kết nối được máy chủ.');
-      setName('');
-      setVolumeLiters('');
-      setFishIds([]);
-      setNotice('Đã lưu bể cá vào tài khoản của bạn.');
+      loadAquarium();
+      setNotice(editingId ? 'Đã cập nhật hồ sơ bể.' : 'Đã lưu bể cá vào tài khoản của bạn.');
       await refresh();
     } catch (error) {
       setNotice(error.message);
@@ -131,6 +141,7 @@ function AquariumWorkspace({ fish }) {
     try {
       await apiRequest(`/api/aquariums/${id}`, { method: 'DELETE' }, 'Không kết nối được máy chủ.');
       await refresh();
+      if (editingId === id) loadAquarium();
       setNotice('Đã xóa hồ sơ bể.');
     } catch (error) {
       setNotice(error.message);
@@ -145,8 +156,8 @@ function AquariumWorkspace({ fish }) {
         <p>Lưu thông tin bể, tạo nhắc việc định kỳ và ghi lại những lần chăm sóc. Nội dung này chỉ thuộc tài khoản của bạn.</p>
       </div>
       {notice && <p className="workspace-notice" role="status">{notice}</p>}
-      <form className="workspace-create" onSubmit={addAquarium}>
-        <h3>Thêm bể cá</h3>
+      <form id="aquarium-editor" className="workspace-create" onSubmit={saveAquarium}>
+        <h3>{editingId ? "Sửa hồ sơ bể" : "Thêm bể cá"}</h3>
         <div className="workspace-form-row">
           <label>
             Tên bể
@@ -174,6 +185,19 @@ function AquariumWorkspace({ fish }) {
             </label>
           ))}
         </fieldset>
+        {fishIds.length > 0 && <fieldset className="task-fields">
+          <legend>Số lượng đang nuôi (không bắt buộc)</legend>
+          {fishIds.map((id) => {
+            const item = fish.find((entry) => entry.id === id);
+            return item ? <label key={id}>{item.name}
+              <input type="number" min="1" max="10000" value={fishCounts[id] ?? ''}
+                onChange={(event) => setFishCounts({ ...fishCounts, [id]: event.target.value === '' ? '' : Number(event.target.value) })} />
+            </label> : <button key={id} type="button" onClick={() => setFishIds(fishIds.filter((entry) => entry !== id))}>
+              Bỏ loài đã rời danh mục ({id})
+            </button>;
+          })}
+        </fieldset>}
+        {editingId && <button type="button" className="admin-secondary" disabled={busy} onClick={() => loadAquarium()}>Hủy sửa bể</button>}
         <button className="admin-primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu bể cá'}</button>
       </form>
 
@@ -191,13 +215,17 @@ function AquariumWorkspace({ fish }) {
                   <h3>{aquarium.name}</h3>
                   <p>
                     {aquarium.volumeLiters} L · {selectedFish.length
-                      ? selectedFish.map((item) => item.name).join(', ')
+                      ? selectedFish.map((item) => aquarium.fishCounts?.[item.id] ? `${item.name} × ${aquarium.fishCounts[item.id]}` : item.name).join(', ')
                       : 'Chưa ghi loài cá'}
                   </p>
                 </div>
+                <div className="task-actions">
+                  <a className="admin-secondary" href="#aquarium-editor" onClick={() => loadAquarium(aquarium)}>Sửa thông tin bể</a>
+                  <a className="admin-secondary" href="#tank-finder" onClick={() => onUseTank(aquarium)}>Tìm cá cho bể này</a>
                 <button type="button" className="admin-danger" onClick={() => deleteAquarium(aquarium.id)}>
                   Xóa bể
                 </button>
+                </div>
               </header>
               <div className="workspace-columns">
               <section>
@@ -278,19 +306,7 @@ function AquariumWorkspace({ fish }) {
                   </fieldset>
                   <button className="admin-primary">Ghi nhật ký</button>
                 </form>
-                <ul className="workspace-list workspace-log-list">
-                  {aquarium.logs.map((log) => (
-                    <li key={log.id}>
-                      <span>
-                        <strong>{log.title}</strong>
-                        <small>{new Date(log.completedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}{log.note && ` · ${log.note}`}</small>
-                        {waterFields.filter(([id]) => log.measurements?.[id] != null).map(([id, label]) => (
-                          <small key={id}>{label} · {log.measurements[id]}</small>
-                        ))}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <WaterHistory logs={aquarium.logs} fields={waterFields} />
               </section>
               </div>
             </article>

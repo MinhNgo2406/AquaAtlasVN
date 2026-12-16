@@ -21,6 +21,15 @@ try {
     if (!html.includes('<div id="root"></div>')) throw new Error('Không tìm thấy React root trong HTML.');
   });
 
+  await check('Link chia sẻ có metadata theo hồ sơ cá', async () => {
+    const html = await (await request('/fish/betta/')).text();
+    if (!html.includes('property="og:image"') || !html.includes('Cá betta — AquaAtlas Vietnam')) {
+      throw new Error('HTML hồ sơ chưa có tiêu đề và ảnh dành cho link chia sẻ.');
+    }
+    const missing = await (await request('/fish/loai-khong-ton-tai/')).text();
+    if (!missing.includes('content="noindex"')) throw new Error('Thiếu trạng thái hồ sơ không tồn tại.');
+  });
+
   await check('API và PostgreSQL hoạt động', async () => {
     const health = await (await request('/api/health')).json();
     if (health.status !== 'ok' || health.database !== 'connected') throw new Error('Health check không báo database connected.');

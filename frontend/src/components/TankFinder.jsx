@@ -1,50 +1,84 @@
 import { useState } from 'react';
-import { fitsTank, hasConflictingWater } from '../utils/catalog.js';
+import { assessStock } from '../utils/catalog.js';
 
-export default function TankFinder({ fish, onSelectFish }) {
-  const [liters, setLiters] = useState('');
-  const [residentId, setResidentId] = useState('');
+export default function TankFinder({ fish, onSelectFish, savedTank }) {
+  const [liters, setLiters] = useState(savedTank?.volumeLiters ?? '');
+  const [fishIds, setFishIds] = useState(savedTank?.fishIds ?? []);
+  const [candidateId, setCandidateId] = useState('');
+  const [quantity, setQuantity] = useState('');
   const [criteria, setCriteria] = useState(null);
-  const resident = fish.find((item) => item.id === criteria?.residentId);
-  const candidates = criteria ? fish.filter((item) => {
-    if (item.dataStatus !== 'reviewed' || !fitsTank(item, criteria.liters)) return false;
-    if (!resident) return true;
-    return item.id !== resident.id && item.group === resident.group
-      && Boolean(item.compatibilityGroup) && item.compatibilityGroup === resident.compatibilityGroup
-      && item.compatibilityGroup !== 'separate' && !hasConflictingWater(item, resident);
-  }).sort((first, second) => first.minTankLiters - second.minTankLiters) : [];
+  const candidate = fish.find((item) => item.id === criteria?.candidateId);
+  const assessment = candidate && assessStock(fish, candidate, criteria);
+  const shortlist = criteria && !criteria.candidateId ? fish.filter((item) => (
+    item.dataStatus === 'reviewed' && !criteria.fishIds.includes(item.id)
+      && assessStock(fish, item, criteria).conflicts.length === 0
+  )) : [];
 
   return (
     <section className="section task-panel" id="tank-finder">
       <h2>Tìm cá hợp bể của tôi</h2>
-      <p>Xem các hồ sơ đã rà soát theo dung tích bể. Nếu đã có cá, chọn một loài để lọc sơ bộ theo nhóm nước và kiểu nuôi chung.</p>
+      {savedTank && <p>Đang dùng hồ sơ <strong>{savedTank.name}</strong>.</p>}
       <form className="task-fields" onSubmit={(event) => {
         event.preventDefault();
-        setCriteria({ liters: Number(liters), residentId });
+        setCriteria({ liters: Number(liters), fishIds, fishCounts: savedTank?.fishCounts || {}, candidateId, quantity: Number(quantity) || null });
       }}>
         <label>Dung tích bể (lít)
           <input type="number" min="1" max="1000000" value={liters} onChange={(event) => setLiters(event.target.value)} required />
         </label>
-        <label>Một loài đang nuôi
-          <select value={residentId} onChange={(event) => setResidentId(event.target.value)}>
-            <option value="">Chưa chọn loài</option>
+        <label>Cá muốn thêm
+          <select value={candidateId} onChange={(event) => setCandidateId(event.target.value)}>
+            <option value="">Xem danh sách gợi ý</option>
             {fish.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        <button className="admin-primary">Xem gợi ý</button>
+        {candidateId && <label>Số cá muốn thêm
+          <input type="number" min="1" max="10000" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+        </label>}
+        <button className="admin-primary">Đối chiếu</button>
       </form>
+      <details>
+        <summary>Loài đang nuôi ({fishIds.length})</summary>
+        <fieldset className="workspace-fish-picker">
+          <legend>Chọn tất cả loài trong bể</legend>
+          {fish.map((item) => <label key={item.id}>
+            <input type="checkbox" checked={fishIds.includes(item.id)} onChange={(event) => {
+              setFishIds(event.target.checked ? [...fishIds, item.id] : fishIds.filter((id) => id !== item.id));
+            }} />
+            {item.name}
+          </label>)}
+          {fishIds.filter((id) => !fish.some((item) => item.id === id)).map((id) => (
+            <button key={id} type="button" onClick={() => setFishIds(fishIds.filter((item) => item !== id))}>Bỏ loài đã rời danh mục ({id})</button>
+          ))}
+        </fieldset>
+      </details>
       {criteria && <div aria-live="polite">
-        <p><strong>{candidates.length} gợi ý cho bể {criteria.liters} L{resident && ` có ${resident.name}`}.</strong></p>
-        {resident && !fitsTank(resident, criteria.liters) && <p>Hãy đối chiếu lại dung tích bể với hồ sơ loài đang nuôi.</p>}
-        <p>Dung tích trong hồ sơ là mốc tham khảo cho từng loài. Khi ghép cá, hãy kiểm tra số lượng cả đàn, kích thước trưởng thành và tính cách trước khi mua.</p>
-        {candidates.length === 0 && <p>Chưa có hồ sơ đã rà soát khớp các điều kiện này.</p>}
-        <ul className="task-results">
-          {candidates.map((item) => <li key={item.id}>
-            <button className="admin-secondary" onClick={() => onSelectFish(item)}>{item.name}</button>
-            <span>Mốc bể {item.minTankLiters} L · {item.groupSize || 'Xem hồ sơ để kiểm tra nhu cầu nuôi theo nhóm.'}</span>
-          </li>)}
-        </ul>
+        <p>Dung tích được đối chiếu theo từng loài. Hãy kiểm tra tổng số cá, kích thước bể, bộ lọc và nước đo thực tế trước khi thả thêm.</p>
+        {assessment ? <>
+          <h3>{candidate.name}</h3>
+          {candidate.groupSize && <p>{candidate.groupSize}</p>}
+          <AssessmentList label="Điều kiện khớp" items={assessment.checks} />
+          <AssessmentList label="Xung đột" items={assessment.conflicts} />
+          <AssessmentList label="Cần kiểm tra thêm" items={assessment.missing} />
+          <button className="admin-secondary" onClick={() => onSelectFish(candidate)}>Mở hồ sơ cá</button>
+        </> : <>
+          <h3>{shortlist.length} hồ sơ để xem xét</h3>
+          <ul className="task-results">
+            {shortlist.map((item) => <li key={item.id}>
+              <button className="admin-secondary" onClick={() => {
+                setCandidateId(item.id);
+                setCriteria({ ...criteria, candidateId: item.id });
+              }}>{item.name} · Xem đối chiếu</button>
+            </li>)}
+          </ul>
+        </>}
       </div>}
     </section>
   );
+}
+
+function AssessmentList({ label, items }) {
+  return items.length > 0 && <>
+    <h4>{label}</h4>
+    <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
+  </>;
 }

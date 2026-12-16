@@ -1,0 +1,1 @@
+ALTER TABLE aquariums ADD COLUMN IF NOT EXISTS fish_counts JSONB NOT NULL DEFAULT '{}'::jsonb;

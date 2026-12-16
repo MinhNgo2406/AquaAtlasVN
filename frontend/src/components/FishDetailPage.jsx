@@ -8,6 +8,8 @@ const factSourceSlugs = {
   betta: 'siamese-fighting-fish-bettas',
   guppy: 'guppies-and-mollies',
   molly: 'guppies-and-mollies',
+  'zebra-danio': 'danios-and-white-cloud-mountain-minnows',
+  'white-cloud-minnow': 'danios-and-white-cloud-mountain-minnows',
   neon: 'tetras-and-pencilfish',
   angelfish: 'american-cichlids',
 };

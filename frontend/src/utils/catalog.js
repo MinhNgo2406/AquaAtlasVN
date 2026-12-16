@@ -54,3 +54,58 @@ export function suggestFish(fish, query) {
   return matches.filter(({ score }) => score > 0)
     .sort((first, second) => second.score - first.score).slice(0, 3).map(({ item }) => item);
 }
+
+export function assessStock(fish, candidate, { liters, fishIds, fishCounts = {}, quantity }) {
+  const residents = fishIds.map((id) => fish.find((item) => item.id === id));
+  const species = [...new Map([...residents.filter(Boolean), candidate].map((item) => [item.id, item])).values()];
+  const conflicts = [];
+  const checks = [];
+  const missing = [];
+
+  if (residents.includes(undefined)) missing.push('Có loài trong bể đã rời danh mục.');
+  if (fishIds.some((id) => !fishCounts[id])) missing.push('Chưa ghi đủ số lượng cá đang nuôi.');
+  if (species.some((item) => item.dataStatus !== 'reviewed')) missing.push('Có hồ sơ đang cần rà soát.');
+  if (species.some((item) => !(Number(item.minTankLiters) > 0))) missing.push('Thiếu mốc dung tích của một loài.');
+
+  const tooLarge = species.filter((item) => Number(item.minTankLiters) > liters);
+  if (tooLarge.length) conflicts.push(`Dưới mốc dung tích của ${tooLarge.map((item) => item.name).join(', ')}.`);
+  if (!tooLarge.length && species.every((item) => fitsTank(item, liters))) {
+    checks.push('Đạt mốc dung tích riêng của từng loài đã biết.');
+  }
+
+  for (const [field, label, unit] of [['temperature', 'Nhiệt độ', ' °C'], ['ph', 'pH', '']]) {
+    const range = sharedRange(species, field);
+    if (!range) missing.push(`Thiếu dữ liệu ${label.toLocaleLowerCase('vi')} để đối chiếu.`);
+    else if (range[0] > range[1]) conflicts.push(`${label} không có khoảng chung.`);
+    else checks.push(`${label} chung ${range[0]}–${range[1]}${unit}.`);
+  }
+
+  const ids = new Set(species.map((item) => item.id));
+  if (ids.has('white-cloud-minnow') && ids.has('goldfish')) {
+    conflicts.push('Cá vàng lớn có thể ăn cá mây trắng.');
+  }
+  if (candidate.id === 'betta' && quantity > 1) {
+    missing.push('Kiểm tra giới tính cá betta. Hồ sơ khuyến nghị nuôi riêng cá đực.');
+  }
+
+  const minimumSchools = { guppy: 3, neon: 5, molly: 3, 'zebra-danio': 5, 'white-cloud-minnow': 5 };
+  if (!quantity) missing.push('Chưa nhập số cá muốn thêm.');
+  for (const item of species) {
+    const minimum = minimumSchools[item.id];
+    if (!minimum || item.dataStatus !== 'reviewed') continue;
+    const current = fishIds.includes(item.id) ? fishCounts[item.id] : 0;
+    if (current == null || (item.id === candidate.id && !quantity)) continue;
+    const total = current + (item.id === candidate.id ? quantity : 0);
+    if (total < minimum) missing.push(`${item.name} sẽ có ${total} con, dưới nhóm ${minimum} con theo OATA.`);
+  }
+
+  const groups = new Set(species.map((item) => item.compatibilityGroup));
+  const waterGroups = new Set(species.map((item) => item.group));
+  if (waterGroups.has('tropical') && waterGroups.has('coldwater')) missing.push('Các loài thuộc nhóm nhiệt độ khác nhau. Đối chiếu nhiệt độ bể thực tế.');
+  if (groups.has('separate') && (species.length > 1 || fishIds.includes(candidate.id))) {
+    conflicts.push('Có loài được ghi là nên nuôi riêng.');
+  } else if (species.length > 1 && (groups.size > 1 || groups.has(undefined))) {
+    missing.push('Cần đối chiếu thêm tính cách và kiểu nuôi chung.');
+  }
+  return { conflicts, checks, missing };
+}

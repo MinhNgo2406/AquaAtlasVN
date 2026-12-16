@@ -17,6 +17,11 @@ import { fitsTank, matchesFish, suggestFish } from './utils/catalog.js';
 import fishList from './data/fish.js';
 import shopList from './data/shops.js';
 
+function fishIdFromUrl() {
+  const routeId = window.location.pathname.match(/^\/fish\/([a-z0-9-]+)\/?$/)?.[1];
+  return routeId || new URLSearchParams(window.location.search).get('fish');
+}
+
 export default function App() {
   const [themeMode, setThemeMode] = useState(() => {
     try { return localStorage.getItem('aqua-atlas-theme') || 'light'; } catch { return 'light'; }
@@ -35,7 +40,8 @@ export default function App() {
   const [showAllFish, setShowAllFish] = useState(false);
   const returnPosition = useRef(null);
   const [compareIds, setCompareIds] = useState([]);
-  const [activeFishId, setActiveFishId] = useState(() => new URLSearchParams(window.location.search).get('fish'));
+  const [activeFishId, setActiveFishId] = useState(fishIdFromUrl);
+  const [tankSelection, setTankSelection] = useState({ version: 0, tank: null });
   const [isAdminPage, setIsAdminPage] = useState(() => new URLSearchParams(window.location.search).get('admin') === '1');
   const [isAuthPage, setIsAuthPage] = useState(() => new URLSearchParams(window.location.search).get('auth') === '1');
   const [user, setUser] = useState(null);
@@ -131,10 +137,10 @@ export default function App() {
   useEffect(() => {
     function syncFishFromUrl() {
       const params = new URLSearchParams(window.location.search);
-      if (!params.has('fish') && !params.has('auth') && !params.has('admin') && window.location.hash !== '#shops' && returnPosition.current) {
+      if (!fishIdFromUrl() && !params.has('auth') && !params.has('admin') && window.location.hash !== '#shops' && returnPosition.current) {
         restoreCatalogPosition();
       }
-      setActiveFishId(new URLSearchParams(window.location.search).get('fish'));
+      setActiveFishId(fishIdFromUrl());
       setIsAdminPage(new URLSearchParams(window.location.search).get('admin') === '1');
       setIsAuthPage(new URLSearchParams(window.location.search).get('auth') === '1');
     }
@@ -166,6 +172,7 @@ export default function App() {
   });
 
   function clearSession() {
+    setTankSelection(({ version }) => ({ version: version + 1, tank: null }));
     setUser(null);
     setFavorites([]);
     setShowFavorites(false);
@@ -199,7 +206,7 @@ export default function App() {
       window.history.back();
       return;
     }
-    window.history.replaceState({}, '', `${window.location.pathname}#species`);
+    window.history.replaceState({}, '', '/#species');
     setActiveFishId(null);
     restoreCatalogPosition();
   }
@@ -209,21 +216,21 @@ export default function App() {
       scrollY: window.scrollY,
       elementId: document.activeElement?.id || `fish-card-${fish.id}`,
     };
-    window.history.pushState({}, '', `?fish=${encodeURIComponent(fish.id)}`);
+    window.history.pushState({}, '', `/fish/${encodeURIComponent(fish.id)}/`);
     setActiveFishId(fish.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function findFishShops(item) {
     setRequestedFish(item);
-    window.history.pushState({}, '', `${window.location.pathname}#shops`);
+    window.history.pushState({}, '', '/#shops');
     setActiveFishId(null);
     requestAnimationFrame(() => document.getElementById('shops')?.scrollIntoView());
   }
 
   function goHome() {
     returnPosition.current = null;
-    window.history.pushState({}, '', window.location.pathname);
+    window.history.pushState({}, '', '/');
     setActiveFishId(null);
     setIsAdminPage(false);
     setIsAuthPage(false);
@@ -231,7 +238,7 @@ export default function App() {
   }
 
   function showLogin() {
-    window.history.pushState({}, '', '?auth=1');
+    window.history.pushState({}, '', '/?auth=1');
     setActiveFishId(null);
     setIsAdminPage(false);
     setIsAuthPage(true);
@@ -260,7 +267,7 @@ export default function App() {
     sessionStorage.removeItem('aqua-atlas-pending-favorite');
     setFavorites(nextFavorites);
     setShowFavorites(false);
-    window.history.pushState({}, '', adminLogin ? '?admin=1' : window.location.pathname);
+    window.history.pushState({}, '', adminLogin ? '/?admin=1' : '/');
     setIsAdminPage(adminLogin);
     setIsAuthPage(false);
     setActiveFishId(null);
@@ -269,9 +276,7 @@ export default function App() {
 
   async function logout() {
     try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch { /* Clear the local view even if the server is unreachable. */ }
-    setUser(null);
-    setFavorites([]);
-    setShowFavorites(false);
+    clearSession();
     showLogin();
   }
 
@@ -367,13 +372,18 @@ export default function App() {
 
   return (
     <>
-      <SiteHeader compact={Boolean(activeFish)} themeMode={themeMode} onToggleTheme={toggleTheme} onHome={goHome} onBack={backToCatalog} user={user} onLogin={showLogin} onLogout={logout} />
-      {activeFish ? (
-        <main><FishDetailPage fish={activeFish} onBack={backToCatalog} onFindShops={findFishShops} user={user} /></main>
+      <SiteHeader compact={Boolean(activeFishId)} themeMode={themeMode} onToggleTheme={toggleTheme} onHome={goHome} onBack={backToCatalog} user={user} onLogin={showLogin} onLogout={logout} />
+      {activeFishId ? (
+        <main>{activeFish ? <FishDetailPage fish={activeFish} onBack={backToCatalog} onFindShops={findFishShops} user={user} /> : (
+          <section className="section">
+            <h1>{apiReady ? 'Không tìm thấy hồ sơ cá' : 'Đang tải hồ sơ cá…'}</h1>
+            {apiReady && <button className="admin-secondary" onClick={backToCatalog}>Về danh mục cá</button>}
+          </section>
+        )}</main>
       ) : (
         <main>
           <HeroSection />
-          <TankFinder fish={fish} onSelectFish={openFish} />
+          <TankFinder key={tankSelection.version} fish={fish} onSelectFish={openFish} savedTank={tankSelection.tank} />
           <QuickSearch
             query={query}
             group={group}
@@ -412,7 +422,9 @@ export default function App() {
             onToggleFavoriteView={toggleFavoritesView}
           />
           </RevealOnScroll>
-          <RevealOnScroll><CustomerWorkspace fish={fish} user={user} /></RevealOnScroll>
+          <RevealOnScroll><CustomerWorkspace fish={fish} user={user} onUseTank={(tank) => setTankSelection(({ version }) => ({
+            tank, version: version + 1,
+          }))} /></RevealOnScroll>
           <RevealOnScroll><CareSection /></RevealOnScroll>
           <RevealOnScroll><HealthAndShops user={user} shops={shops} requestedFish={requestedFish} /></RevealOnScroll>
         </main>

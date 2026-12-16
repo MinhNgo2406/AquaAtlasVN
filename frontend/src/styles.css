@@ -2374,3 +2374,6 @@ body {
   .compare-table thead th:first-child, .compare-table tbody th { min-width: 84px; }
   .workspace-list .task-actions { flex-shrink: 1; }
 }
+
+.water-history-entry { flex: 1; min-width: 0; }
+.water-history-entry meter { display: block; width: 100%; height: 12px; }

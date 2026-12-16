@@ -48,6 +48,28 @@ function send(response, status, data, headers = {}) {
   response.end(JSON.stringify(data));
 }
 
+function escapeHtml(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
+}
+
+function fishMetadata(fish) {
+  const title = escapeHtml(`${fish.name} — AquaAtlas Vietnam`);
+  const description = escapeHtml([fish.scientificName, fish.description, fish.tank].filter(Boolean).join(' · '));
+  let image;
+  try {
+    const url = new URL(fish.image, process.env.APP_ORIGIN || 'http://localhost:8080');
+    if (['https:', 'http:'].includes(url.protocol)) image = escapeHtml(url.href);
+  } catch { /* The remaining metadata is still useful. */ }
+  return [
+    `<title>${title}</title>`,
+    `<meta name="description" content="${description}">`,
+    `<meta property="og:title" content="${title}">`,
+    `<meta property="og:description" content="${description}">`,
+    image && `<meta property="og:image" content="${image}">`,
+  ].filter(Boolean).join('\n');
+}
+
 async function readBody(request) {
   let body = '';
   for await (const chunk of request) {
@@ -59,6 +81,28 @@ async function readBody(request) {
   } catch {
     throw new HttpError(400, 'Dữ liệu JSON không hợp lệ.');
   }
+}
+
+function parseAquarium(body) {
+  const name = String(body.name || '').trim();
+  const volumeLiters = Number(body.volumeLiters);
+  const fishIds = Array.isArray(body.fishIds) ? [...new Set(body.fishIds)] : [];
+  if (!name || name.length > 100 || !Number.isInteger(volumeLiters) || volumeLiters < 1 || volumeLiters > 1000000) {
+    throw new HttpError(400, 'Nhập tên bể và dung tích nguyên từ 1 đến 1.000.000 lít.');
+  }
+  if (fishIds.length > 50 || fishIds.some((id) => typeof id !== 'string' || !/^[a-z0-9-]{1,100}$/.test(id))) {
+    throw new HttpError(400, 'Danh sách cá trong bể không hợp lệ.');
+  }
+  const fishCounts = {};
+  for (const id of fishIds) {
+    const count = body.fishCounts?.[id];
+    if (count == null || count === '') continue;
+    if (!Number.isInteger(count) || count < 1 || count > 10000) {
+      throw new HttpError(400, 'Số lượng mỗi loài phải là số nguyên từ 1 đến 10.000.');
+    }
+    fishCounts[id] = count;
+  }
+  return { name, volumeLiters, fishIds, fishCounts };
 }
 
 function parseTask(body) {
@@ -75,7 +119,7 @@ function parseTask(body) {
 }
 
 function parseMeasurements(input) {
-  const ranges = { temperature: [0, 60], ph: [0, 14], ammonia: [0, 1000], nitrite: [0, 1000], nitrate: [0, 1000] };
+  const ranges = { temperature: [0, 60], ph: [0, 14], ammonia: [0, 1000], nitrite: [0, 1000], nitrate: [0, 1000], waterChangePercent: [0, 100] };
   const measurements = {};
   for (const [key, [min, max]] of Object.entries(ranges)) {
     const value = input?.[key];
@@ -413,6 +457,15 @@ async function route(request, response) {
     return;
   }
 
+  const fishMetaMatch = pathname.match(/^\/api\/fish-meta\/([a-z0-9-]{1,100})$/);
+  if (request.method === 'GET' && fishMetaMatch) {
+    const result = await pool.query('SELECT data FROM fish WHERE id = $1', [fishMetaMatch[1]]);
+    const fish = result.rows[0]?.data;
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+    response.end(fish ? fishMetadata(fish) : '<title>Không tìm thấy hồ sơ cá — AquaAtlas Vietnam</title><meta name="robots" content="noindex">');
+    return;
+  }
+
   if (request.method === 'GET' && pathname === '/api/fish') {
     const result = await pool.query('SELECT data FROM fish ORDER BY sort_order, id');
     send(response, 200, result.rows.map((row) => row.data));
@@ -614,7 +667,7 @@ async function route(request, response) {
   if (request.method === 'GET' && pathname === '/api/aquariums') {
     const user = await requireUser(request, 'customer');
     const result = await pool.query(
-      `SELECT a.id, a.name, a.volume_liters AS "volumeLiters", a.fish_ids AS "fishIds",
+      `SELECT a.id, a.name, a.volume_liters AS "volumeLiters", a.fish_ids AS "fishIds", a.fish_counts AS "fishCounts",
               a.created_at AS "createdAt",
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'id', t.id, 'title', t.title, 'dueDate', t.due_date,
@@ -630,29 +683,46 @@ async function route(request, response) {
     return;
   }
 
-  if (request.method === 'POST' && pathname === '/api/aquariums') {
+  const aquariumMatch = pathname.match(/^\/api\/aquariums\/(\d+)$/);
+  const createAquarium = request.method === 'POST' && pathname === '/api/aquariums';
+  const editAquarium = request.method === 'PATCH' && aquariumMatch;
+  if (createAquarium || editAquarium) {
     const user = await requireUser(request, 'customer');
     const body = await readBody(request);
-    const name = String(body.name || '').trim();
-    const volumeLiters = Number(body.volumeLiters);
-    const fishIds = Array.isArray(body.fishIds) ? [...new Set(body.fishIds)] : [];
-    if (!name || name.length > 100 || !Number.isInteger(volumeLiters) || volumeLiters < 1 || volumeLiters > 1000000) {
-      throw new HttpError(400, 'Nhập tên bể và dung tích nguyên từ 1 đến 1.000.000 lít.');
-    }
-    if (fishIds.length > 50 || fishIds.some((id) => typeof id !== 'string')) throw new HttpError(400, 'Danh sách cá trong bể không hợp lệ.');
+    const { name, volumeLiters, fishIds, fishCounts } = parseAquarium(body);
     if (fishIds.length) {
-      const found = await pool.query('SELECT id FROM fish WHERE id = ANY($1::varchar[])', [fishIds]);
-      if (found.rowCount !== fishIds.length) throw new HttpError(400, 'Danh sách có loài cá không tồn tại.');
+      const known = await pool.query(
+        `SELECT id FROM fish WHERE id = ANY($1::varchar[])
+         UNION
+         SELECT jsonb_array_elements_text(fish_ids) AS id FROM aquariums
+          WHERE user_id = $2 AND id = $3`,
+        [fishIds, user.id, editAquarium ? aquariumMatch[1] : null],
+      );
+      const knownIds = new Set(known.rows.map((row) => row.id));
+      if (fishIds.some((id) => !knownIds.has(id))) {
+        throw new HttpError(400, 'Danh sách có loài cá không tồn tại.');
+      }
     }
-    const result = await pool.query(
-      'INSERT INTO aquariums (user_id, name, volume_liters, fish_ids) VALUES ($1, $2, $3, $4::jsonb) RETURNING id, name, volume_liters AS "volumeLiters", fish_ids AS "fishIds", created_at AS "createdAt"',
-      [user.id, name, volumeLiters, JSON.stringify(fishIds)],
-    );
-    send(response, 201, { aquarium: { ...result.rows[0], tasks: [], logs: [] } });
+    const stock = [name, volumeLiters, JSON.stringify(fishIds), JSON.stringify(fishCounts), user.id];
+    const fields = 'id, name, volume_liters AS "volumeLiters", fish_ids AS "fishIds", fish_counts AS "fishCounts", created_at AS "createdAt"';
+    if (editAquarium) {
+      const result = await pool.query(
+        `UPDATE aquariums SET name = $1, volume_liters = $2, fish_ids = $3, fish_counts = $4, updated_at = NOW()
+         WHERE user_id = $5 AND id = $6 RETURNING ${fields}`,
+        [...stock, aquariumMatch[1]],
+      );
+      if (!result.rowCount) throw new HttpError(404, 'Không tìm thấy bể cá của bạn.');
+      send(response, 200, { aquarium: result.rows[0] });
+    } else {
+      const result = await pool.query(
+        `INSERT INTO aquariums (name, volume_liters, fish_ids, fish_counts, user_id)
+         VALUES ($1, $2, $3, $4, $5) RETURNING ${fields}`, stock,
+      );
+      send(response, 201, { aquarium: { ...result.rows[0], tasks: [], logs: [] } });
+    }
     return;
   }
 
-  const aquariumMatch = pathname.match(/^\/api\/aquariums\/(\d+)$/);
   if (request.method === 'DELETE' && aquariumMatch) {
     const user = await requireUser(request, 'customer');
     const result = await pool.query('DELETE FROM aquariums WHERE id = $1 AND user_id = $2 RETURNING id', [aquariumMatch[1], user.id]);
@@ -858,6 +928,8 @@ async function start() {
   await pool.query(workspaceMigration);
   const workspaceUpgrade = await readFile(new URL('./db/migrations/013_workspace_and_password_reset.sql', import.meta.url), 'utf8');
   await pool.query(workspaceUpgrade);
+  const stockMigration = await readFile(new URL('./db/migrations/015_aquarium_stock.sql', import.meta.url), 'utf8');
+  await pool.query(stockMigration);
   const familyMigration = await readFile(new URL('./db/migrations/008_catalog_family_groups.sql', import.meta.url), 'utf8');
   await pool.query(familyMigration);
   const shopsMigration = await readFile(new URL('./db/migrations/010_shop_directory.sql', import.meta.url), 'utf8');
@@ -954,6 +1026,8 @@ async function start() {
 
   const commonFishReview = await readFile(new URL('./db/migrations/014_review_common_fish.sql', import.meta.url), 'utf8');
   await pool.query(commonFishReview);
+  const stockReview = await readFile(new URL('./db/migrations/016_review_stock_guidance.sql', import.meta.url), 'utf8');
+  await pool.query(stockReview);
 
   const adminPassword = process.env.ADMIN_PASSWORD || 'aqua-demo';
   const adminHash = await hashPassword(adminPassword);
