@@ -4,6 +4,8 @@ A Vietnamese guide to freshwater aquariums. Compare up to three species, check w
 
 **React · Material UI · Node.js · PostgreSQL**
 
+<img src="docs/preview.png" width="100%" alt="AquaAtlas Vietnam home page with tank finder">
+
 ## How tank compatibility works
 
 The [catalog logic](frontend/src/utils/catalog.js) checks the fish already in a tank when assessing a new addition. The [test cases](frontend/test/catalog.test.js) show how it handles conflicting requirements and missing information.
